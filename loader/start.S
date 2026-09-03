@@ -14,17 +14,53 @@ _start:
     // Extract Aff0 from bits [7:0].
     and x3, x3, #0xff
 
-    // Core 0 continues at the forward label 1. Other cores fall through
-    // into the secondary-core holding loop.
+    // Core 0 continues at the forward label 1. Other cores poll the standard
+    // BCM2711 spin-table slots described by the firmware device tree.
     cbz x3, 1f
 
-// Hold secondary cores here.
-//
-// `0b` means the nearest preceding label named 0.
-0:
-    // Wait for an event
+    mov x4, #0xd8
+    add x4, x4, x3, lsl #3
+
+.Lsecondary_wait:
+    ldar x9, [x4]
+    cbnz x9, .Lsecondary_enter
     wfe
-    b 0b
+    b .Lsecondary_wait
+
+.Lsecondary_enter:
+    // The spin-table value is XNU's physical low reset-vector address.
+    // Enter it at EL1h with the same architectural controls as the boot CPU.
+    msr daifset, #0xf
+    mrs x11, CurrentEL
+    cmp x11, #0x8
+    b.eq .Lsecondary_from_el2
+    cmp x11, #0x4
+    b.eq .Lsecondary_from_el1
+    b .Lsecondary_unsupported
+
+.Lsecondary_from_el2:
+    mrs x11, hcr_el2
+    orr x11, x11, #(1 << 31)
+    msr hcr_el2, x11
+
+    mrs x11, cnthctl_el2
+    orr x11, x11, #3
+    msr cnthctl_el2, x11
+    msr cntvoff_el2, xzr
+    msr cptr_el2, xzr
+
+    mov x11, #0x3c5
+    msr spsr_el2, x11
+    msr elr_el2, x9
+    isb
+    eret
+
+.Lsecondary_from_el1:
+    br x9
+
+.Lsecondary_unsupported:
+    wfe
+    b .Lsecondary_unsupported
 
 // Primary-core initialization begins here.
 //

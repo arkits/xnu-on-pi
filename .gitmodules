@@ -7,3 +7,9 @@
 [submodule "libdispatch"]
 	path = libdispatch
 	url = https://github.com/apple-oss-distributions/libdispatch.git
+[submodule "libpthread"]
+	path = libpthread
+	url = https://github.com/apple-oss-distributions/libpthread.git
+[submodule "bearssl"]
+	path = bearssl
+	url = https://www.bearssl.org/git/BearSSL

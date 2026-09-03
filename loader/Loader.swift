@@ -621,6 +621,32 @@ private struct AppleDeviceTreeWriter {
     }
 }
 
+private func writeCPUNode(
+    _ tree: inout AppleDeviceTreeWriter,
+    name: StaticString,
+    state: StaticString,
+    physicalID: UInt32,
+    releaseAddress: UInt64,
+    counterFrequency: UInt32
+) {
+    tree.node(properties: 15, children: 0)
+    tree.stringProperty("name", name)
+    tree.stringProperty("device_type", "cpu")
+    tree.stringProperty("compatible", "brcm,bcm2711-cpu")
+    tree.stringProperty("state", state)
+    tree.uint32Property("reg", physicalID)
+    tree.uint64Property("cpu-release-addr", releaseAddress)
+    tree.uint32Property("timebase-frequency", counterFrequency)
+    tree.uint32Property("bus-frequency", 100_000_000)
+    tree.uint32Property("memory-frequency", 400_000_000)
+    tree.uint32Property("peripheral-frequency", 100_000_000)
+    tree.uint32Property("fixed-frequency", counterFrequency)
+    tree.uint32Property("clock-frequency", 1_500_000_000)
+    tree.uint32Property("l2-cache-size", 0x10_0000)
+    tree.uint32Property("l2-cache-id", 0)
+    tree.uint32Property("cluster-core-id", physicalID)
+}
+
 private func buildAppleDeviceTree(
     at address: UInt64,
     counterFrequency: UInt32
@@ -630,9 +656,14 @@ private func buildAppleDeviceTree(
     // device-tree
     // ├── chosen
     // ├── cpus
-    // │   └── cpu0
+    // │   ├── cpu0
+    // │   ├── cpu1
+    // │   ├── cpu2
+    // │   └── cpu3
     // ├── arm-io
-    // │   └── uart0
+    // │   ├── uart0
+    // │   ├── interrupt-controller
+    // │   └── watchdog
     // └── defaults
     tree.node(properties: 1, children: 4)
     tree.stringProperty("name", "device-tree")
@@ -658,32 +689,19 @@ private func buildAppleDeviceTree(
     tree.node(properties: 1, children: 0)
     tree.stringProperty("name", "memory-map")
 
-    tree.node(properties: 1, children: 1)
+    tree.node(properties: 1, children: 4)
     tree.stringProperty("name", "cpus")
 
-    // We only care about CPU0 right now. The other QEMU CPUs remain in the
-    // loader's holding loop until secondary-core startup is implemented.
-    tree.node(properties: 9, children: 0)
-    tree.stringProperty("name", "cpu0")
+    writeCPUNode(&tree, name: "cpu0", state: "running", physicalID: 0,
+        releaseAddress: 0xd8, counterFrequency: counterFrequency)
+    writeCPUNode(&tree, name: "cpu1", state: "halted", physicalID: 1,
+        releaseAddress: 0xe0, counterFrequency: counterFrequency)
+    writeCPUNode(&tree, name: "cpu2", state: "halted", physicalID: 2,
+        releaseAddress: 0xe8, counterFrequency: counterFrequency)
+    writeCPUNode(&tree, name: "cpu3", state: "halted", physicalID: 3,
+        releaseAddress: 0xf0, counterFrequency: counterFrequency)
 
-    // XNU recognizes the boot CPU by the literal state "running".
-    tree.stringProperty("state", "running")
-
-    // BCM2711 CPU 0 has MPIDR Aff0 equal to zero.
-    tree.uint32Property("reg", 0)
-
-    // Use CNTFRQ_EL0 rather than duplicating QEMU's architectural timer
-    // frequency in the loader.
-    tree.uint32Property("timebase-frequency", counterFrequency)
-
-    // pe_identify_machine uses these values to populate XNU's clock ratios.
-    tree.uint32Property("bus-frequency", 100_000_000)
-    tree.uint32Property("memory-frequency", 400_000_000)
-    tree.uint32Property("peripheral-frequency", 100_000_000)
-    tree.uint32Property("fixed-frequency", counterFrequency)
-    tree.uint32Property("clock-frequency", 1_500_000_000)
-
-    tree.node(properties: 3, children: 1)
+    tree.node(properties: 3, children: 3)
     tree.stringProperty("name", "arm-io")
     tree.stringProperty("device_type", "soc")
 
@@ -702,6 +720,30 @@ private func buildAppleDeviceTree(
     tree.uint64PairProperty(
         "reg",
         0x00201000,
+        0x1000
+    )
+
+    tree.node(properties: 5, children: 0)
+    tree.stringProperty("name", "interrupt-controller")
+    tree.stringProperty("compatible", "arm,gic-400")
+    tree.stringProperty("interrupt-controller", "master")
+    tree.uint64PairProperty(
+        "reg",
+        0x01841000,
+        0x1000
+    )
+    tree.uint64PairProperty(
+        "cpu-reg",
+        0x01842000,
+        0x2000
+    )
+
+    tree.node(properties: 3, children: 0)
+    tree.stringProperty("name", "watchdog")
+    tree.stringProperty("compatible", "brcm,bcm2711-pm")
+    tree.uint64PairProperty(
+        "reg",
+        0x00100000,
         0x1000
     )
 
@@ -779,7 +821,8 @@ private func buildBootArgs(
         as: UInt32.self
     )
 
-    let commandLine: StaticString = "debug=0xa serial=1"
+    let commandLine: StaticString =
+        "debug=0xa serial=1 -noprogress"
 
     for index in 0..<commandLine.utf8CodeUnitCount {
         args.storeBytes(

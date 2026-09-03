@@ -1,7 +1,9 @@
 loader/build/
 ai-ref/
+_archive/
 xnu/BUILD/
 AvailabilityVersions/dst/
 AvailabilityVersions/obj/
 libdispatch/build/
 libdispatch/dst/
+build/
