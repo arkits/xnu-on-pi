@@ -588,6 +588,20 @@ private struct AppleDeviceTreeWriter {
         writeUInt32(value)
     }
 
+    mutating func uint32QuadProperty(
+        _ name: StaticString,
+        _ first: UInt32,
+        _ second: UInt32,
+        _ third: UInt32,
+        _ fourth: UInt32
+    ) {
+        propertyHeader(name, length: 16)
+        writeUInt32(first)
+        writeUInt32(second)
+        writeUInt32(third)
+        writeUInt32(fourth)
+    }
+
     mutating func uint64Property(
         _ name: StaticString,
         _ value: UInt64
@@ -713,19 +727,24 @@ private func buildAppleDeviceTree(
         0xfe000000
     )
 
-    tree.node(properties: 4, children: 0)
+    tree.node(properties: 6, children: 0)
     tree.stringProperty("name", "uart0")
     tree.stringProperty("compatible", "arm,pl011")
     tree.uint32Property("AAPL,phandle", 1)
+    tree.uint32Property("interrupt-parent", 2)
+    // Native-endian cells: INTID 153 (SPI 121), level, priority 0xa0, CPU 0.
+    tree.uint32QuadProperty("interrupts", 153, 1, 0xa0, 0)
     tree.uint64PairProperty(
         "reg",
         0x00201000,
         0x1000
     )
 
-    tree.node(properties: 5, children: 0)
+    tree.node(properties: 7, children: 0)
     tree.stringProperty("name", "interrupt-controller")
     tree.stringProperty("compatible", "arm,gic-400")
+    tree.uint32Property("AAPL,phandle", 2)
+    tree.uint32Property("#interrupt-cells", 4)
     tree.stringProperty("interrupt-controller", "master")
     tree.uint64PairProperty(
         "reg",
@@ -821,8 +840,13 @@ private func buildBootArgs(
         as: UInt32.self
     )
 
+#if BCM2711_IRQ_TEST
     let commandLine: StaticString =
-        "debug=0xa serial=1 -noprogress"
+        "debug=0xa serial=3 -noprogress bcm2711-irq-test=1"
+#else
+    let commandLine: StaticString =
+        "debug=0xa serial=3 -noprogress"
+#endif
 
     for index in 0..<commandLine.utf8CodeUnitCount {
         args.storeBytes(

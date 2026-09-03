@@ -21,6 +21,12 @@ SWIFTFLAGS := \
 	-Xfrontend -disable-stack-protector \
 	-Xfrontend -function-sections
 
+# Opt-in kernel console gate. Use make -B IRQ_TEST=1 when switching modes.
+IRQ_TEST ?= 0
+ifeq ($(IRQ_TEST),1)
+SWIFTFLAGS += -D BCM2711_IRQ_TEST
+endif
+
 CLANGFLAGS := \
 	--target=aarch64-none-elf \
 	-mcpu=cortex-a72 \
