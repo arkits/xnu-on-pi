@@ -1,27 +1,8 @@
 .section .text.boot, "ax"
-
-#if BCM2712
-// Emit one raw PL011 byte while the MMU is off. These markers delimit the
-// retained PSCI trampoline before XNU has a secondary CPU console context.
-.macro pi5_uart_mark value
-    movz x12, #0x1000
-    movk x12, #0x7d00, lsl #16
-    movk x12, #0x0010, lsl #32
-.Lpi5_uart_wait_\@:
-    ldr w13, [x12, #0x18]
-    tbnz w13, #5, .Lpi5_uart_wait_\@
-    mov w13, #\value
-    str w13, [x12]
-.endm
-#endif
-
 .global _start
 .type _start, %function
 _start:
     msr daifset, #0xf
-#if BCM2712
-    mov x14, xzr
-#endif
     mrs x3, mpidr_el1
 #if BCM2712
     // A76 core number is Aff1. Firmware holds secondary CPUs in PSCI.
@@ -54,10 +35,6 @@ _start:
 psci_secondary_entry:
     msr daifset, #0xf
     mov x9, x0
-#if BCM2712
-    mov x14, #1
-    pi5_uart_mark 0x50           // P: PSCI entered the retained trampoline.
-#endif
     b .Lto_el1
 .size psci_secondary_entry, . - psci_secondary_entry
 
@@ -76,11 +53,6 @@ psci_secondary_entry_address:
     cmp x11, #4
     b.ne .Lpark
     msr spsel, #1
-#if BCM2712
-    cbz x14, 2f
-    pi5_uart_mark 0x45           // E: secondary is executing at EL1.
-2:
-#endif
     br x9
 1:
     mov x11, #(1 << 31)          // HCR_EL2.RW; no virtualization or SMC trap.
@@ -93,23 +65,9 @@ psci_secondary_entry_address:
     msr sctlr_el1, x11
     mov x11, #0x3c5
     msr spsr_el2, x11
-#if BCM2712
-    cbz x14, 2f
-    adr x11, .Lpi5_secondary_el1
-    msr elr_el2, x11
-    b 3f
-2:
-#endif
     msr elr_el2, x9
-3:
     isb
     eret
-
-#if BCM2712
-.Lpi5_secondary_el1:
-    pi5_uart_mark 0x45           // E: EL2-to-EL1 transition completed.
-    br x9
-#endif
 
 .Lprimary_el1:
     ldr x1, =__bss_start

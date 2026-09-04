@@ -66,7 +66,6 @@ kernel_address=0x80000
 device_tree=pi5.dtb
 device_tree_address=0x10000000
 enable_uart=1
-uart_2ndstage=1
 auto_initramfs=0
 camera_auto_detect=0
 display_auto_detect=0
@@ -79,8 +78,8 @@ needs an existing working Pi 5 EEPROM boot configuration that includes SD boot.
 
 Firmware automatically selects the D0 overlay when needed. Its UART10
 interrupt is SPI 120 (INTID 152), while C1 uses SPI 121 (INTID 153).
-The loader reads that interrupt from the firmware FDT and prints
-`UART RX INTID` before translating it into XNU's Apple device tree. Keep
+The loader reads that interrupt from the firmware FDT and translates it
+into XNU's Apple device tree. Diagnostic mode prints `UART RX INTID`. Keep
 the D0 overlay on the card: without it, the base DTB describes the wrong
 receive interrupt on D0 even though polled UART output still works.
 
@@ -130,13 +129,10 @@ The rest of a larger SD card remains unallocated by this image.
    `ls /dev/cu.usb*`; for example, `screen /dev/cu.usbmodemXXXX 115200`.
 3. Insert the flashed card and power on. Keep the serial transcript starting
    before power-on so it includes firmware messages.
-4. Expect `BCM2712 Pi 5 loader`, the firmware entry EL, FDT address,
-   RAM/reservation ranges, usable XNU range, PSCI version, counter frequency,
-   and `Entering XNU`. The next useful checkpoints are:
+4. Expect `BCM2712 Pi 5 loader` and `Entering XNU`. The next useful
+   checkpoints are:
 
    ```text
-   BCM2712: GICD typer=...
-   BCM2712PlatformExpert: finalized 4 CPUs
    BCM2712CPU: registered CPU 3 (MPIDR 0x300)
    BCM2712Serial: PL011 RX/timeout IRQ ready
    hfs: mounted XNURoot on device b(1, 0)
@@ -157,8 +153,9 @@ above 32 MiB. It therefore uses just under 1 GiB on the observed 8-GiB board;
 full use of the discontiguous RAM banks remains future kernel work.
 
 If boot stops, retain the first XNU line and the last 30 lines before the stop.
-If a `loader:` error appears, retain it and the preceding memory map. If there
-is no serial output, first verify the cable/port, SD boot with a known-working
+If a `loader:` error appears, retain it; diagnostic mode can report the
+firmware memory map. If there is no serial output, first verify the cable/port,
+SD boot with a known-working
 Pi OS card, and the EEPROM UART setting. This image has no HDMI console. Send
 the complete transcript so the failing checkpoint can be corrected.
 
@@ -174,6 +171,10 @@ make -C loader BOARD=bcm2712 DIAGNOSTIC=1 \
 
 It produces `loader/build/bcm2712/diagnostic/sdcard.img`. A successful boot
 prints `LOADER TEST PASS: firmware parsed; UART echo ready. XNU not started.`
+This mode also prints the firmware entry EL, FDT address, RAM and reservation
+ranges, usable XNU range, UART INTID, PSCI version, and counter frequency.
+For firmware overlay-loading messages, add `uart_2ndstage=1` to the card's
+`config.txt`.
 
 ## Pi 4 QEMU regression
 
@@ -225,6 +226,8 @@ restores UART input. The hardware console probe passes console descriptors,
 foreground tty, filesystem I/O, floating-point state, Mach bootstrap, and
 fork/exec; launchd also respawns the shell after exit 23. The recorded run
 and exact image hashes are in `_archive/xnu-bcm2712-real-hardware-bringup.md`.
+Normal images start `/sbin/launchd` directly and omit the temporary static
+PID-1 wrapper, syscall/exception traces, and dyld logging overrides.
 
 ## References
 

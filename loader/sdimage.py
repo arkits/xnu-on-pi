@@ -23,7 +23,6 @@ kernel_address=0x80000
 device_tree=pi5.dtb
 device_tree_address=0x10000000
 enable_uart=1
-uart_2ndstage=1
 auto_initramfs=0
 camera_auto_detect=0
 display_auto_detect=0

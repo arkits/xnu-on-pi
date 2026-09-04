@@ -921,7 +921,9 @@ private func writeHex(_ value: UInt64) {
 }
 
 func reportFirmwareRange(_ kind: StaticString, _ address: UInt64, _ length: UInt64) {
+#if LOADER_DIAGNOSTIC
     write(kind); write(" "); writeHex(address); write(" + "); writeHex(length); write("\n")
+#endif
 }
 
 private func diagnosticConsole() -> Never {
@@ -961,38 +963,44 @@ public func loaderMain(
         control.store(control.load() | 0x301)
     }
     write(pi5 ? "BCM2712 Pi 5 loader\n" : "BCM2711 QEMU Pi 4 loader\n")
+#if LOADER_DIAGNOSTIC
     write("Firmware entry EL: "); writeHex(firmwareEL)
     write("; loader running at EL1 with identity MMU\n")
+#endif
     guard let firmwareFDT else { firmwareFail("firmware did not supply an FDT") }
     let fdtAddress = UInt64(UInt(bitPattern: firmwareFDT))
     // Our temporary map covers RAM through 8 GiB (Pi 5) / 3 GiB (Pi 4).
     let mappedRAMEnd: UInt64 = pi5 ? 0x2_0000_0000 : 0xc000_0000
     guard fdtAddress >= 0x80000, fdtAddress & 7 == 0,
         fdtAddress <= mappedRAMEnd - 40 else { firmwareFail("invalid firmware FDT address") }
+#if LOADER_DIAGNOSTIC
     write("FDT address: "); writeHex(fdtAddress); write("\n")
+#endif
     let tree = FirmwareTree(firmwareFDT, available: Int(min(0x200000, mappedRAMEnd - fdtAddress)))
     let firmware = tree.read(kernelBase: kernelPhysicalBase, pi5: pi5)
     actualMemorySize = firmware.totalRAM
     physicalMemorySize = min(firmware.usableEnd, mappedRAMEnd)
+#if LOADER_DIAGNOSTIC
     write("UART RX INTID: "); writeHex(UInt64(firmware.uartINTID)); write("\n")
     write("Total firmware RAM: "); writeHex(actualMemorySize); write("\n")
     reportFirmwareRange("XNU usable", kernelPhysicalBase, physicalMemorySize - kernelPhysicalBase)
+#endif
     if pi5 {
         let version = psciVersion()
         guard UInt32(truncatingIfNeeded: version) != UInt32.max else { firmwareFail("PSCI_VERSION unsupported") }
+#if LOADER_DIAGNOSTIC
         write("PSCI version: "); writeHex(version); write("\n")
+#endif
     }
     guard counterFrequency != 0 && counterFrequency <= UInt64(UInt32.max)
     else {
         firmwareFail("CNTFRQ_EL0 is outside the XNU device-tree range")
     }
 
-    write("Counter frequency: "); writeHex(counterFrequency); write("\n")
 #if LOADER_DIAGNOSTIC
+    write("Counter frequency: "); writeHex(counterFrequency); write("\n")
     diagnosticConsole()
 #else
-    write("Loading XNU Mach-O segments.\n")
-
     let rootSize = UInt64(rootImageSize)
     guard rootSize > 0 && rootSize & (kernelPageSize - 1) == 0,
         rangeFits(offset: UInt64(UInt(bitPattern: rootImage)),
