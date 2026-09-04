@@ -207,6 +207,15 @@ that range. `DIAGNOSTIC=1` also works on QEMU and outputs to
 
 ## Checks and current validation
 
+The loader reserves a 512 KiB volatile panic buffer below the 32 MiB XNU
+managed-memory base and describes it using `pram/reg` and
+`chosen/embedded-panic-log-size`. The linker includes it in the runtime overlap
+check. XNU uses its existing panic-header and serial reporting path; firmware
+does not preserve or extract this buffer across boots.
+
+`ABI_TEST=1` enables XNU's development-only CPU binding interface for the ABI
+stress image. Normal console images leave it disabled.
+
 ```sh
 python3 loader/test-loader.py \
   --dtb loader/build/firmware/bcm2712-rpi-5-b.dtb \

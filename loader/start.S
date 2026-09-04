@@ -168,6 +168,13 @@ enter_xnu:
 .size enter_xnu, . - enter_xnu
 
 .global psci_version
+.global panic_buffer_address
+.type panic_buffer_address, %function
+panic_buffer_address:
+    ldr x0, =__panic_buffer_start
+    ret
+.size panic_buffer_address, . - panic_buffer_address
+
 .type psci_version, %function
 psci_version:
     mov x0, #0

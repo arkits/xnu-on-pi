@@ -21,7 +21,9 @@ if args.stage != 'static':
     markers += [b'ABI dyld files PASS: cache=none images=9', b'ABI stage 2 PASS:']
 if args.stage == 'dynamic':
     markers += [f'ABI stage {n} PASS:'.encode() for n in range(3, 9)]
-    markers += [b'ABI SMP fork/exec PASS: mask=0xf']
+    markers += [b'ABI unbound fork/exec PASS: cycles=1024',
+                b'ABI bound fork/exec PASS: cycles=1024 per-cpu=256',
+                b'ABI SMP fork/exec PASS: mask=0xf cycles=2048 unbound=1024 bound=1024']
 command = ['qemu-system-aarch64', '-M', 'raspi4b', '-kernel', str(args.image),
            '-dtb', str(root / 'loader/firmware/bcm2711-rpi-4-b.dtb'),
            '-display', 'none', '-serial', 'stdio', '-monitor', 'none', '-no-reboot']

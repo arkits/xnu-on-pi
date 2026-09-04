@@ -49,6 +49,10 @@ endif
 
 # Opt-in kernel console gate. Flag changes invalidate Loader.o automatically.
 IRQ_TEST ?= 0
+ABI_TEST ?= 0
+ifeq ($(ABI_TEST),1)
+SWIFTFLAGS += -D ABI_TEST
+endif
 ifeq ($(IRQ_TEST),1)
 ifneq ($(BOARD),bcm2711)
 $(error IRQ_TEST is currently only supported on bcm2711)

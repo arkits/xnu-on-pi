@@ -43,6 +43,9 @@ private let unixThreadMinimumSize: UInt64 = 288
 // base; preserving that offset physically is required by its bootstrap block
 // mappings.
 private let kernelPhysicalBase: UInt64 = 0x0200_0000
+// RAM occupied by the loader is reserved, but still Normal memory for pmap.
+// Exclude firmware below the payload entry and keep the zero-base sentinel out.
+private let loaderPhysicalBase: UInt64 = 0x0008_0000
 private let kernelHeaderOffset: UInt64 = 0x4000
 private let kernelPhysicalAddress: UInt64 =
     kernelPhysicalBase + kernelHeaderOffset
@@ -71,6 +74,9 @@ private func enterXNU(
 
 @_silgen_name("psci_secondary_entry_address")
 private func psciSecondaryEntryAddress() -> UInt64
+
+@_silgen_name("panic_buffer_address")
+private func panicBufferAddress() -> UInt64
 
 // Write one byte to UART0.
 @inline(__always)
@@ -710,15 +716,16 @@ private func buildAppleDeviceTree(
     // │   ├── interrupt-controller
     // │   └── watchdog
     // └── defaults
-    tree.node(properties: 1, children: pi5 ? 5 : 4)
+    tree.node(properties: 1, children: pi5 ? 6 : 5)
     tree.stringProperty("name", "device-tree")
 
-    tree.node(properties: 4, children: 1)
+    tree.node(properties: 5, children: 1)
     tree.stringProperty("name", "chosen")
-    tree.uint64Property("dram-base", kernelPhysicalBase)
+    tree.uint32Property("embedded-panic-log-size", 0x80000)
+    tree.uint64Property("dram-base", loaderPhysicalBase)
     tree.uint64Property(
         "dram-size",
-        physicalMemorySize - kernelPhysicalBase
+        physicalMemorySize - loaderPhysicalBase
     )
 
     // Bring-up-only deterministic seed. XNU requires 256 bytes before
@@ -800,6 +807,11 @@ private func buildAppleDeviceTree(
         tree.uint64PairProperty("reg", 0x00100000, 0x1000)
     }
 
+    // Volatile panic storage in reserved RAM, below XNU's managed-memory base.
+    tree.node(properties: 2, children: 0)
+    tree.stringProperty("name", "pram")
+    tree.uint64PairProperty("reg", panicBufferAddress(), 0x80000)
+
     tree.node(properties: 2, children: 0)
     tree.stringProperty("name", "defaults")
     tree.uint32Property("serial-device", 1)
@@ -880,7 +892,10 @@ private func buildBootArgs(
         as: UInt32.self
     )
 
-#if BCM2711_IRQ_TEST
+#if ABI_TEST
+    let commandLine: StaticString =
+        "debug=0xa serial=3 -noprogress rd=md0 enable_skstb=1"
+#elseif BCM2711_IRQ_TEST
     let commandLine: StaticString =
         "debug=0xa serial=3 -noprogress rd=md0 bcm2711-irq-test=1"
 #else

@@ -84,7 +84,40 @@ python3 support/abi-test.py --stage dynamic --log build/runtime-abi-regression.l
 ```
 
 The dynamic regression retains malloc/TLS, pthreads, signals, pipes, commpage
-time, and 1,024 fork/exec/wait cycles with coverage on all four CPUs. It requires
+time, and 2,048 fork/exec/wait cycles. The first 1,024 are unbound scheduling
+stress; their CPU distribution is reported without assuming scheduler fairness.
+The next 1,024 use XNU's DEVELOPMENT-only CPU binding sysctl: each CPU performs
+256 forks and 256 post-exec observations, with each child moved to the next CPU
+before exec and rebound after exec replaces its thread. Dyld/libSystem startup
+placement remains unbound; the test does not claim to pin those initializers.
+The loader must be built with `ABI_TEST=1` to supply `enable_skstb=1`;
+the `gate` target sets this automatically. Missing binding support fails the test.
+It requires
 the new ordinary-file marker too. Set `ABI_STAGE=dynamic` on `make ... gate` to
 run this full regression as part of the build/boot sequence. There is no dyld
 shared-cache build step.
+
+## Pi 5 hardware ABI image
+
+After building the BCM2712 kernel and running `make -f support/runtime.mk root`:
+
+```sh
+make -C loader BOARD=bcm2712 DIAGNOSTIC=0 ABI_TEST=1 \
+  BUILD_DIR=build/bcm2712/abi-fixes ROOT_IMAGE=../build/root/dynamic.hfs \
+  DTB=build/firmware/bcm2712-rpi-5-b.dtb sdcard
+```
+
+Supply the Embedded Swift `SWIFTC` override above if needed. Flash
+`loader/build/bcm2712/abi-fixes/sdcard.img` and capture UART from power-on.
+The final success marker is
+`ABI SMP fork/exec PASS: mask=0xf cycles=2048 unbound=1024 bound=1024`.
+PID 1 then sleeps indefinitely. There is no shell prompt. `abi-test.py` itself
+drives Pi 4 QEMU, not a physical serial port.
+
+The Pi 5 hardware run passed all eight stages and all 2,048 cycles on
+2026-09-04. Unbound before-fork/after-exec counts were 267/268, 247/249,
+257/255 and 253/252 for CPUs 0–3; the bound phase reported 256/256 on every
+CPU. The tested SD image SHA-256 is
+`5c2cef3c70e75619855c1562d99b1b4f9a8df819d3c5fdc3054beb5398634fca`.
+The separate deliberate-panic/reset and console/respawn regressions passed
+under Pi 4 QEMU. The hardware ABI pass does not exercise deliberate panic/reset.

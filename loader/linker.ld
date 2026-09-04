@@ -35,6 +35,10 @@ SECTIONS
         __bss_start = .;
         *(.bss .bss.*)
         *(COMMON)
+        . = ALIGN(4096);
+        __panic_buffer_start = .;
+        . += 0x80000;
+        __panic_buffer_end = .;
         . = ALIGN(16);
         __bss_end = .;
     }

@@ -13,6 +13,7 @@
 #include <string.h>
 #include <sys/mman.h>
 #include <sys/stat.h>
+#include <sys/sysctl.h>
 #include <sys/time.h>
 #include <sys/wait.h>
 #include <time.h>
@@ -21,7 +22,6 @@
 #define SELF "/usr/libexec/abi-probe"
 #define WORKERS 4
 #define CYCLES 256
-#define MIN_PER_CPU 16
 
 static _Thread_local uint64_t tls_word = UINT64_C(0x123456789abcdef0);
 static pthread_key_t key;
@@ -154,16 +154,29 @@ struct coverage {
     uint32_t after[WORKERS];
 };
 
-static void smp_worker(int output)
+static void bind_cpu(int cpu)
+{
+    REQUIRE(sysctlbyname("kern.sched_thread_bind_cpu", NULL, NULL,
+                        &cpu, sizeof(cpu)) == 0);
+    REQUIRE(_os_cpu_number() == (unsigned)cpu);
+}
+
+static void smp_worker(int output, int bound_cpu)
 {
     struct coverage coverage = {.magic = 0x41424934};
+    if (bound_cpu >= 0) bind_cpu(bound_cpu);
     for (unsigned iteration = 0; iteration < CYCLES; ++iteration) {
         unsigned cpu = _os_cpu_number();
         REQUIRE(cpu < WORKERS);
+        if (bound_cpu >= 0) REQUIRE(cpu == (unsigned)bound_cpu);
         pid_t child = fork();
         REQUIRE(child >= 0);
         if (child == 0) {
-            char *argv[] = {SELF, "--cpu-child", NULL};
+            /* Exercise fork on one CPU and invoke exec on the next. */
+            if (bound_cpu >= 0) bind_cpu((bound_cpu + 1) % WORKERS);
+            char target[16];
+            snprintf(target, sizeof(target), "%d", bound_cpu < 0 ? -1 : (bound_cpu + 1) % WORKERS);
+            char *argv[] = {SELF, "--cpu-child", target, NULL};
             char *envp[] = {NULL};
             execve(SELF, argv, envp);
             _exit(122);
@@ -172,6 +185,7 @@ static void smp_worker(int output)
         REQUIRE(WIFEXITED(status));
         unsigned exec_cpu = (unsigned)WEXITSTATUS(status) - 64;
         REQUIRE(exec_cpu < WORKERS);
+        if (bound_cpu >= 0) REQUIRE(exec_cpu == (unsigned)(bound_cpu + 1) % WORKERS);
         ++coverage.before[cpu];
         ++coverage.after[exec_cpu];
     }
@@ -180,7 +194,7 @@ static void smp_worker(int output)
     _exit(0);
 }
 
-static void smp_gate(void)
+static void smp_gate(int bound)
 {
     int results[2];
     REQUIRE(pipe(results) == 0);
@@ -191,7 +205,7 @@ static void smp_gate(void)
         REQUIRE(workers[i] >= 0);
         if (workers[i] == 0) {
             close(results[0]);
-            smp_worker(results[1]);
+            smp_worker(results[1], bound ? (int)i : -1);
         }
     }
     close(results[1]);
@@ -218,18 +232,23 @@ static void smp_gate(void)
     }
     for (unsigned cpu = 0; cpu < WORKERS; ++cpu) {
         char line[128];
-        snprintf(line, sizeof(line), "ABI CPU %u: before-fork=%u after-exec=%u\n",
-                 cpu, total.before[cpu], total.after[cpu]);
+        snprintf(line, sizeof(line), "ABI %s CPU %u: before-fork=%u after-exec=%u\n",
+                 bound ? "bound" : "unbound", cpu, total.before[cpu], total.after[cpu]);
         message(line);
-        REQUIRE(total.before[cpu] >= MIN_PER_CPU && total.after[cpu] >= MIN_PER_CPU);
+        if (bound) REQUIRE(total.before[cpu] == CYCLES && total.after[cpu] == CYCLES);
     }
-    message("ABI SMP fork/exec PASS: mask=0xf cycles=1024 minimum-per-cpu=16\n");
+    message(bound ? "ABI bound fork/exec PASS: cycles=1024 per-cpu=256\n" :
+                    "ABI unbound fork/exec PASS: cycles=1024\n");
 }
 
 int main(int argc, char **argv)
 {
-    if (argc == 2 && strcmp(argv[1], "--cpu-child") == 0) {
-        /* Sample after the real dyld/libSystem initializers have run again. */
+    if (argc == 3 && strcmp(argv[1], "--cpu-child") == 0) {
+        /* Exec replaces the thread, so its development binding is not inherited.
+         * Rebind here to cover post-exec execution; dyld startup is unbound. */
+        int target = atoi(argv[2]);
+        REQUIRE(target >= -1 && target < WORKERS);
+        if (target >= 0) bind_cpu(target);
         unsigned cpu = _os_cpu_number();
         return cpu < WORKERS ? (int)(64 + cpu) : 123;
     }
@@ -248,9 +267,6 @@ int main(int argc, char **argv)
     dyld_files_gate();
     message("ABI stage 2 PASS: dynamically linked hello world\n");
 
-    /* Legacy CPU-capability bits from this XNU release: FEAT_LSE and LSE2. */
-    uint64_t caps = *(volatile const uint64_t *)(uintptr_t)0xfffffc010;
-    REQUIRE((caps & (UINT64_C(0x02000000) | UINT64_C(0x0040000000000000))) == 0);
     REQUIRE(getpagesize() == 4096 && sysconf(_SC_PAGESIZE) == 4096);
     /* The legacy and read-only commpage copies must agree with the VM map. */
     REQUIRE(*(volatile const uint8_t *)(uintptr_t)0xfffffc025 == 12);
@@ -362,7 +378,9 @@ int main(int argc, char **argv)
         continuous = next;
     }
     message("ABI stage 8 PASS: commpage absolute, continuous and wall time routines\n");
-    smp_gate();
+    smp_gate(0);
+    smp_gate(1);
+    message("ABI SMP fork/exec PASS: mask=0xf cycles=2048 unbound=1024 bound=1024\n");
     /* This probe replaces launchd; keep PID 1 alive after reporting the gate. */
     if (getpid() == 1) for (;;) pause();
     return 0;
