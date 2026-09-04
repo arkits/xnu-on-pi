@@ -1,6 +1,8 @@
 {
   "release": "macOS 26.4",
   "manifest": "https://github.com/apple-oss-distributions/distribution-macOS/blob/9c3c91eadd7417bc51c2d6c7bdaf8ce7dd902101/release.json",
+  "manifest_file": "apple-release.json",
+  "manifest_sha256": "ac388322fa0b514cb84f1afd095163135620d328466c1db99d6bfc36fee43ff6",
   "projects": [
     {
       "project": "AvailabilityVersions",
@@ -58,12 +60,23 @@
       "commit": "5c306bec31e314fa4d8bbdafb2f6f5a6b7e7b291"
     }
   ],
+  "deferred_projects": [
+    {"project": "shell_cmds", "tag": "shell_cmds-329"},
+    {"project": "zsh", "tag": "zsh-118"}
+  ],
   "build_support": [
     {
       "project": "CoreOSMakefiles",
       "tag": "CoreOSMakefiles-79",
       "commit": "dd036d45463d8da87347347c01337b385f12c61c",
       "note": "Legacy Xcode configuration helper; absent from the macOS 26.4 release manifest."
+    }
+  ],
+  "external_projects": [
+    {
+      "project": "bearssl",
+      "commit": "7bea48e5e850ab4cafbe68d3765cdaba13a86d6f",
+      "note": "Explicit standalone digest provider, not an Apple release component."
     }
   ]
 }
