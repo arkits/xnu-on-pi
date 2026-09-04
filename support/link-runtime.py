@@ -8,9 +8,16 @@ links use the resulting exact export sets; no host libraries or unresolved
 dynamic-lookup symbols are accepted.
 """
 from pathlib import Path
+import argparse
 import json
 import re
 import subprocess
+
+parser = argparse.ArgumentParser(description=__doc__)
+parser.add_argument('--profile', choices=['abi', 'console'], default='abi')
+parser.add_argument('--consumer', action='append', type=Path, default=[],
+                    help='additional combined executable object requiring runtime exports')
+args = parser.parse_args()
 
 project = Path(__file__).resolve().parent.parent
 source_record = json.loads(subprocess.run(
@@ -18,7 +25,7 @@ source_record = json.loads(subprocess.run(
     text=True, capture_output=True, check=True).stdout)
 deployment = source_record["release"].removeprefix("macOS ")
 build = project / "build"
-work = build / "runtime-link"
+work = build / ("console-runtime-link" if args.profile == "console" else "runtime-link")
 work.mkdir(parents=True, exist_ok=True)
 
 components = {
@@ -31,6 +38,10 @@ components = {
     "blocks": ["system-runtime/libblocks.a"],
     "dyld": ["libdyld-products/Release/libdyld.dylib"],
 }
+if args.profile == "console":
+    console_objects = json.loads((build / "launchd/objects.json").read_text())["components"]
+    components["info"] = [str(Path(p).relative_to(build)) for p in console_objects["info"]]
+    components["c"].append("launchd/extra/standalone_fenv.o")
 install = {name: "/usr/lib/system/libsystem_" + name + ".dylib" for name in components}
 install["dyld"] = "/usr/lib/system/libdyld.dylib"
 aliases = {name: {} for name in components}
@@ -95,6 +106,8 @@ def require(names):
     return changed
 
 require(symbols([build / "userland/abi-probe.o", build / "system-runtime/init.o"], undefined=True))
+for consumer in args.consumer:
+    require(symbols([consumer], undefined=True) - symbols([consumer]))
 for name in components:
     write_tbd(name, definitions[name])
 
@@ -149,7 +162,7 @@ for name in components:
 run(cmd)
 
 # Publish only complete artifacts after every link and closure check succeeded.
-root = build / "runtime-root"
+root = build / ("console-runtime-root" if args.profile == "console" else "runtime-root")
 for name in components:
     destination = root / install[name].lstrip("/")
     destination.parent.mkdir(parents=True, exist_ok=True)

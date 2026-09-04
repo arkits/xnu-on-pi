@@ -61,23 +61,24 @@ def read_image(path):
             "identities": identities, "sha256": hashlib.sha256(data).hexdigest()}
 
 
-def audit(root, probe):
+def audit(root, probe, executables=None):
+    entries = {name: root / name.lstrip('/') for name in executables} if executables else {PROBE: probe}
     for path in root.rglob("*"):
         if path.name.startswith("dyld_shared_cache") or path.suffix == ".tbd":
             raise ValueError(f"cache or link-only stub in runtime root: {path}")
     records = {}
-    pending = [DYLD, PROBE]
+    pending = [DYLD, *entries]
     while pending:
         name = pending.pop()
         if name in records:
             continue
         if not name.startswith("/") or str(PurePosixPath(name)) != name or ".." in PurePosixPath(name).parts:
             raise ValueError(f"dependency requires path search outside the RAM disk: {name}")
-        path = probe if name == PROBE else root / name.lstrip("/")
+        path = entries.get(name, root / name.lstrip("/"))
         image = read_image(path)
-        if name == PROBE:
+        if name in entries:
             if image["kind"] != 2 or image["loaders"] != [DYLD] or image["dependencies"] != [SYSTEM]:
-                raise ValueError("probe must load /usr/lib/dyld and depend only on libSystem")
+                raise ValueError(f"{name} must load /usr/lib/dyld and depend only on libSystem")
         elif name == DYLD:
             if image["kind"] != 7 or image["dependencies"] or image["loaders"]:
                 raise ValueError("dyld must be a self-contained MH_DYLINKER")
@@ -86,7 +87,7 @@ def audit(root, probe):
         records[name] = image
         pending.extend(image["dependencies"])
     staged_dylibs = {"/" + str(p.relative_to(root)) for p in root.rglob("*.dylib")}
-    required_dylibs = set(records) - {DYLD, PROBE}
+    required_dylibs = set(records) - {DYLD, *entries}
     if staged_dylibs != required_dylibs:
         raise ValueError(f"unreferenced dylibs in root: {sorted(staged_dylibs - required_dylibs)}")
     if any("dispatch" in name for name in records):
@@ -98,10 +99,11 @@ def main():
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument("--root", type=Path, default=PROJECT / "build/runtime-root")
     parser.add_argument("--probe", type=Path, default=PROJECT / "build/userland/abi-probe")
+    parser.add_argument("--executable", action="append", help="guest executable path; replaces the ABI probe entry")
     parser.add_argument("--report", type=Path, default=PROJECT / "build/runtime-audit.json")
     args = parser.parse_args()
     try:
-        records = audit(args.root.resolve(), args.probe.absolute())
+        records = audit(args.root.resolve(), args.probe.absolute(), args.executable)
         args.report.parent.mkdir(parents=True, exist_ok=True)
         args.report.write_text(json.dumps({"root": str(args.root.resolve()), "images": records}, indent=2) + "\n")
         print(f"Runtime file closure PASS: {len(records)} ARM64 files; static dyld; no shared cache or host paths")

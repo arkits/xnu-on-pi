@@ -40,7 +40,7 @@ def git(directory, *args):
 
 def check_sources(lock, root):
     records = []
-    for entry in lock["projects"] + lock["build_support"] + lock["external_projects"]:
+    for entry in lock["projects"] + lock["build_support"] + lock["external_projects"] + lock.get("historical_projects", []):
         name, base = entry["project"], entry["commit"]
         directory = root / name
         # An absent submodule must not accidentally resolve to the parent repo.

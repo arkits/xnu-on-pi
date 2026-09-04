@@ -1,0 +1,23 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<!DOCTYPE plist PUBLIC "-//Apple//DTD PLIST 1.0//EN" "http://www.apple.com/DTDs/PropertyList-1.0.dtd">
+<plist version="1.0">
+<dict>
+    <key>Label</key><string>org.xnu-on-pi.console</string>
+    <key>ProgramArguments</key>
+    <array><string>/bin/sh</string><string>-i</string></array>
+    <key>RunAtLoad</key><true/>
+    <key>KeepAlive</key><true/>
+    <key>ThrottleInterval</key><integer>2</integer>
+    <key>StandardInPath</key><string>/dev/console</string>
+    <key>StandardOutPath</key><string>/dev/console</string>
+    <key>StandardErrorPath</key><string>/dev/console</string>
+    <key>WorkingDirectory</key><string>/</string>
+    <key>EnvironmentVariables</key>
+    <dict>
+        <key>HOME</key><string>/var/root</string>
+        <key>PATH</key><string>/bin:/sbin:/usr/bin:/usr/sbin</string>
+        <key>TERM</key><string>vt100</string>
+        <key>PS1</key><string>darwin# </string>
+    </dict>
+</dict>
+</plist>

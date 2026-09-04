@@ -58,11 +58,28 @@
       "project": "xnu",
       "tag": "xnu-12377.101.15",
       "commit": "5c306bec31e314fa4d8bbdafb2f6f5a6b7e7b291"
+    },
+    {
+      "project": "shell_cmds",
+      "tag": "shell_cmds-329",
+      "commit": "298787009e5432c5e4c378a077f98267077e3495"
+    },
+    {
+      "project": "expat",
+      "tag": "expat-45",
+      "commit": "7e3db8d338fc840348119d3a877eef2e7b41928b"
+    },
+    {
+      "project": "Libinfo",
+      "tag": "Libinfo-600",
+      "commit": "39b70c515baee5b609e7e91693edbd934b6845a1"
     }
   ],
   "deferred_projects": [
-    {"project": "shell_cmds", "tag": "shell_cmds-329"},
-    {"project": "zsh", "tag": "zsh-118"}
+    {
+      "project": "zsh",
+      "tag": "zsh-118"
+    }
   ],
   "build_support": [
     {
@@ -77,6 +94,14 @@
       "project": "bearssl",
       "commit": "7bea48e5e850ab4cafbe68d3765cdaba13a86d6f",
       "note": "Explicit standalone digest provider, not an Apple release component."
+    }
+  ],
+  "historical_projects": [
+    {
+      "project": "launchd",
+      "tag": "launchd-258.25",
+      "commit": "613b191503acf5c7feb576ac25d3952091a60d40",
+      "note": "Explicit pre-XPC launchd port; not a macOS 26.4 release component."
     }
   ]
 }

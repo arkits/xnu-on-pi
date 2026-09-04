@@ -47,4 +47,4 @@ dynamic-root: $(USER_BUILD)/static-launch $(USER_BUILD)/abi-probe
 	python3 $(PROJECT_DIR)/support/audit-runtime.py --root $(PROJECT_DIR)/build/root/dynamic-tree \
 	    --probe $(PROJECT_DIR)/build/root/dynamic-tree/usr/libexec/abi-probe
 	python3 $(PROJECT_DIR)/support/root-image.py --tree $(PROJECT_DIR)/build/root/dynamic-tree \
-	    --output $(PROJECT_DIR)/build/root/dynamic.hfs --size 16m
+	    --output $(PROJECT_DIR)/build/root/dynamic.hfs --size 8m

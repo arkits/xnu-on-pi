@@ -37,3 +37,15 @@
 [submodule "CoreOSMakefiles"]
 	path = CoreOSMakefiles
 	url = https://github.com/apple-oss-distributions/CoreOSMakefiles.git
+[submodule "launchd"]
+	path = launchd
+	url = https://github.com/apple-oss-distributions/launchd.git
+[submodule "shell_cmds"]
+	path = shell_cmds
+	url = https://github.com/apple-oss-distributions/shell_cmds.git
+[submodule "expat"]
+	path = expat
+	url = https://github.com/apple-oss-distributions/expat.git
+[submodule "Libinfo"]
+	path = Libinfo
+	url = https://github.com/apple-oss-distributions/Libinfo.git

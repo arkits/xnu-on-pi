@@ -3,8 +3,9 @@
 The first runtime is an ARM64/Cortex-A72 ABI probe on the embedded HFS+ RAM
 disk. It uses source-built Apple components, dyld's static bootstrap libc,
 ordinary process dylibs, and a minimal libSystem initializer. Libc exports are
-retained according to the probe and component dependency closure; this is not
-yet a general macOS SDK/runtime or an environment for Apple's launchd.
+retained according to the probe and component dependency closure. A separate
+[console profile](launchd.md) extends that runtime for Apple's historical
+launchd and a source-built `/bin/sh`; neither profile is a general macOS runtime.
 
 ## Release lock
 
@@ -28,7 +29,9 @@ gitlinks remain the record of local port commits. No check fetches or changes
 source repositories. These local commits must be published before a remote
 clone can reproduce them from the parent gitlinks.
 
-Shell commands and zsh are locked as deferred components. Userspace dispatch is
+The console profile builds shell_cmds, Expat and Libinfo; zsh remains deferred.
+Historical launchd has an explicit version exception in the source lock.
+Userspace dispatch is
 not linked; the kernel's existing firehose archive uses libdispatch separately.
 BearSSL and CoreOSMakefiles have explicit roles outside Apple's runtime release
 list.
@@ -55,7 +58,7 @@ standalone link; process component link cycles use temporary interfaces derived
 from real source definitions. The final links require complete symbol closure.
 
 `all` finishes with Mach-O file-closure and instruction audits. `root` also
-creates a fresh 16-MiB HFS+ image. `gate` also embeds that image with the existing
+creates a fresh 8-MiB HFS+ image. `gate` also embeds that image with the existing
 kernel in the loader and boots QEMU. Use `support/kernel.mk` separately if kernel
 sources changed. Xcode's host caches and hdiutil's disk-image services require
 normal host access when running under a restricted sandbox.

@@ -1,0 +1,41 @@
+# Real Apple launchd, a console launch daemon, and source-built /bin/sh.
+.DEFAULT_GOAL := all
+include $(dir $(lastword $(MAKEFILE_LIST)))runtime-version.mk
+CONSOLE := $(PROJECT_DIR)/build/launchd
+CONSOLE_TREE := $(PROJECT_DIR)/build/root/console-tree
+CONSUMERS := launchd launchctl sh console-probe
+CONSOLE_AUDIT := --root $(CONSOLE_TREE) --executable /sbin/launchd \
+    --executable /bin/launchctl --executable /bin/sh --executable /usr/libexec/console-probe \
+    --report $(PROJECT_DIR)/build/console-runtime-audit.json
+.PHONY: all userland root gate audit
+
+all:
+	$(MAKE) -f $(PROJECT_DIR)/support/bearssl.mk
+	$(MAKE) -f $(PROJECT_DIR)/support/kernel.mk
+	$(MAKE) -f $(PROJECT_DIR)/support/runtime.mk all
+	$(MAKE) -f $(PROJECT_DIR)/support/launchd.mk userland
+
+# Incremental entry point once the kernel and runtime archives are prepared.
+userland:
+	python3 $(PROJECT_DIR)/support/apple-sources.py
+	python3 $(PROJECT_DIR)/support/launchd-build.py objects
+	python3 $(PROJECT_DIR)/support/link-runtime.py --profile console \
+	    $(foreach name,$(CONSUMERS),--consumer $(CONSOLE)/$(name)-all.o)
+	python3 $(PROJECT_DIR)/support/launchd-build.py link
+	python3 $(PROJECT_DIR)/support/launchd-build.py stage-root
+	$(MAKE) -f $(PROJECT_DIR)/support/launchd.mk audit
+
+audit:
+	python3 $(PROJECT_DIR)/support/audit-runtime.py $(CONSOLE_AUDIT)
+	python3 $(PROJECT_DIR)/support/audit-user-instructions.py \
+	    $(CONSOLE_TREE)/sbin/launchd $(CONSOLE_TREE)/bin/launchctl $(CONSOLE_TREE)/bin/sh \
+	    $(CONSOLE_TREE)/usr/libexec/console-probe $(CONSOLE_TREE)/usr/lib/dyld \
+	    $(CONSOLE_TREE)/usr/lib/libSystem.B.dylib $(CONSOLE_TREE)/usr/lib/system/*.dylib
+
+root: userland
+	python3 $(PROJECT_DIR)/support/root-image.py --tree $(CONSOLE_TREE) \
+	    --output $(PROJECT_DIR)/build/root/console.hfs --size 8m
+
+gate: root
+	$(MAKE) -C $(PROJECT_DIR)/loader ROOT_IMAGE=../build/root/console.hfs all
+	python3 $(PROJECT_DIR)/support/launchd-test.py

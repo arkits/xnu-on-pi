@@ -24,3 +24,6 @@ test:
 	$(TEST_CC) $(TEST_CFLAGS) $(TEST_EXTRA_CFLAGS) $(TEST_SOURCES) \
 		$(PROJECT_DIR)/build/bearssl/libbearssl_kernel.a -o $(TEST_BUILD)/random-test
 	$(TEST_BUILD)/random-test
+	$(TEST_CC) $(TEST_CFLAGS) $(PROJECT_DIR)/support/network-crypto-test.c \
+		$(PROJECT_DIR)/build/bearssl/libbearssl_kernel.a -o $(TEST_BUILD)/network-test
+	$(TEST_BUILD)/network-test

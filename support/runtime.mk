@@ -100,7 +100,7 @@ libsyscall-full: headers
 	xcodebuild -project $(PROJECT_DIR)/xnu/libsyscall/Libsyscall.xcodeproj \
 	    -target Libsyscall_dynamic -configuration Release $(XCODE_SETTINGS) \
 	    RC_ProjectSourceVersion=$(RUNTIME_XNU_VERSION) MACH_O_TYPE=staticlib OTHER_LDFLAGS= \
-	    OTHER_CFLAGS='$$(inherited) $(RUNTIME_FLAGS) -DPRIVATE -I$(PROJECT_DIR)/xnu/osfmk -I$(PROJECT_DIR)/xnu/bsd' \
+	    OTHER_CFLAGS='$$(inherited) $(RUNTIME_FLAGS) -DPRIVATE -DLIBSYSCALL_STANDALONE=1 -I$(PROJECT_DIR)/xnu/osfmk -I$(PROJECT_DIR)/xnu/bsd' \
 	    OTHER_MIGFLAGS='$$(inherited) -I$(PROJECT_DIR)/xnu/osfmk -I$(PROJECT_DIR)/xnu/bsd'
 
 malloc-full: RUNTIME = malloc-full
@@ -149,7 +149,7 @@ libsyscall: headers
 	xcodebuild -project $(PROJECT_DIR)/xnu/libsyscall/Libsyscall.xcodeproj \
 	    -target Libsyscall_static -configuration Release $(XCODE_SETTINGS) \
 	    RC_ProjectSourceVersion=$(RUNTIME_XNU_VERSION) \
-	    OTHER_CFLAGS='$$(inherited) $(RUNTIME_FLAGS) -DPRIVATE -I$(PROJECT_DIR)/xnu/osfmk -I$(PROJECT_DIR)/xnu/bsd' \
+	    OTHER_CFLAGS='$$(inherited) $(RUNTIME_FLAGS) -DPRIVATE -DLIBSYSCALL_STANDALONE=1 -I$(PROJECT_DIR)/xnu/osfmk -I$(PROJECT_DIR)/xnu/bsd' \
 	    OTHER_MIGFLAGS='$$(inherited) -I$(PROJECT_DIR)/xnu/osfmk -I$(PROJECT_DIR)/xnu/bsd'
 
 # The published libmalloc_static target omits required VM/rack/config objects.
