@@ -7,7 +7,7 @@ PLATFORM_BUILD := $(PROJECT_DIR)/build/platform$(if $(filter process,$(PLATFORM_
 PLATFORM_SRC := $(PROJECT_DIR)/libplatform
 PLATFORM_CC := $(shell xcrun --find clang)
 PLATFORM_AR := $(shell xcrun --find ar)
-PLATFORM_CFLAGS = -target arm64-apple-macos26.4 -isysroot $(USER_SDK) \
+PLATFORM_CFLAGS = -target arm64-apple-macos$(RUNTIME_MACOS) -isysroot $(USER_SDK) \
     $(RUNTIME_FLAGS) -std=gnu11 -Os -g -fno-builtin -fno-stack-protector \
     -DPRIVATE $(PLATFORM_VARIANT_FLAGS) -DVARIANT_NO_RESOLVERS=1 \
     -DCONFIG_MTE=0 -DOSATOMIC_USE_INLINED=0 -DOSATOMIC_DEPRECATED=0 \
@@ -36,10 +36,10 @@ PLATFORM_OBJECTS := $(patsubst $(PLATFORM_SRC)/src/%.c,$(PLATFORM_BUILD)/%.o,$(P
 PLATFORM_OBJECTS += $(patsubst $(PLATFORM_SRC)/src/%.s,$(PLATFORM_BUILD)/%.o,$(PLATFORM_ASM_SOURCES))
 .PHONY: all
 all: $(PLATFORM_BUILD)/$(PLATFORM_ARCHIVE)
-$(PLATFORM_BUILD)/%.o: $(PLATFORM_SRC)/src/%.c $(PROJECT_DIR)/support/platform.mk $(PROJECT_DIR)/support/runtime.mk | headers
+$(PLATFORM_BUILD)/%.o: $(PLATFORM_SRC)/src/%.c $(PROJECT_DIR)/support/platform.mk $(PROJECT_DIR)/support/runtime.mk $(RUNTIME_VERSION_INPUTS) | headers
 	mkdir -p $(dir $@)
 	$(PLATFORM_CC) $(PLATFORM_CFLAGS) -MMD -MP -c $< -o $@
-$(PLATFORM_BUILD)/%.o: $(PLATFORM_SRC)/src/%.s $(PROJECT_DIR)/support/platform.mk $(PROJECT_DIR)/support/runtime.mk | headers
+$(PLATFORM_BUILD)/%.o: $(PLATFORM_SRC)/src/%.s $(PROJECT_DIR)/support/platform.mk $(PROJECT_DIR)/support/runtime.mk $(RUNTIME_VERSION_INPUTS) | headers
 	mkdir -p $(dir $@)
 	$(PLATFORM_CC) $(PLATFORM_CFLAGS) -x assembler-with-cpp -MMD -MP -c $< -o $@
 $(PLATFORM_BUILD)/$(PLATFORM_ARCHIVE): $(PLATFORM_OBJECTS)

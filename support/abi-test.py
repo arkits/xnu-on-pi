@@ -10,15 +10,17 @@ root = pathlib.Path(__file__).resolve().parents[1]
 parser = argparse.ArgumentParser(description=__doc__)
 parser.add_argument('--image', type=pathlib.Path, default=root / 'loader/build/loader.img')
 parser.add_argument('--log', type=pathlib.Path, default=root / 'build/abi-boot.log')
-parser.add_argument('--timeout', type=float, help='seconds; default 240 static / 1200 dynamic')
+parser.add_argument('--timeout', type=float, help='seconds; default 240 static/dyld / 1200 dynamic')
 parser.add_argument('--gdb', type=int, help='listen on a local QEMU GDB port')
-parser.add_argument('--stage', choices=['static', 'dynamic'], default='dynamic')
+parser.add_argument('--stage', choices=['static', 'dyld', 'dynamic'], default='dynamic')
 args = parser.parse_args()
 if args.timeout is None:
-    args.timeout = 240 if args.stage == 'static' else 1200
+    args.timeout = 1200 if args.stage == 'dynamic' else 240
 markers = [b'BSD root: md0', b'ABI stage 1 PASS:']
+if args.stage != 'static':
+    markers += [b'ABI dyld files PASS: cache=none images=9', b'ABI stage 2 PASS:']
 if args.stage == 'dynamic':
-    markers += [f'ABI stage {n} PASS:'.encode() for n in range(2, 9)]
+    markers += [f'ABI stage {n} PASS:'.encode() for n in range(3, 9)]
     markers += [b'ABI SMP fork/exec PASS: mask=0xf']
 command = ['qemu-system-aarch64', '-M', 'raspi4b', '-kernel', str(args.image),
            '-dtb', str(root / 'loader/firmware/bcm2711-rpi-4-b.dtb'),

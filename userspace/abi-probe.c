@@ -2,6 +2,8 @@
 #include <errno.h>
 #include <fcntl.h>
 #include <mach/mach_time.h>
+#include <mach-o/dyld_priv.h>
+#include <mach-o/loader.h>
 #include <os/tsd.h>
 #include <pthread.h>
 #include <signal.h>
@@ -10,6 +12,7 @@
 #include <stdlib.h>
 #include <string.h>
 #include <sys/mman.h>
+#include <sys/stat.h>
 #include <sys/time.h>
 #include <sys/wait.h>
 #include <time.h>
@@ -47,6 +50,57 @@ static void fail(const char *what)
 }
 
 #define REQUIRE(test) do { if (!(test)) fail(#test); } while (0)
+
+static void dyld_files_gate(void)
+{
+    size_t cache_length = 0;
+    REQUIRE(_dyld_get_shared_cache_range(&cache_length) == NULL);
+    REQUIRE(cache_length == 0);
+    uuid_t cache_uuid;
+    REQUIRE(!_dyld_get_shared_cache_uuid(cache_uuid));
+    const char *expected[] = {
+        SELF, "/usr/lib/libSystem.B.dylib",
+        "/usr/lib/system/libsystem_kernel.dylib",
+        "/usr/lib/system/libsystem_platform.dylib",
+        "/usr/lib/system/libsystem_pthread.dylib",
+        "/usr/lib/system/libsystem_malloc.dylib",
+        "/usr/lib/system/libsystem_c.dylib",
+        "/usr/lib/system/libsystem_blocks.dylib",
+        "/usr/lib/system/libdyld.dylib",
+    };
+    const uint32_t count = sizeof(expected) / sizeof(expected[0]);
+    REQUIRE(_dyld_image_count() == count);
+    uint32_t seen = 0;
+    for (uint32_t i = 0; i < count; ++i) {
+        const char *name = _dyld_get_image_name(i);
+        const struct mach_header *loaded = _dyld_get_image_header(i);
+        REQUIRE(name != NULL && loaded != NULL);
+        uint32_t match = 0;
+        while (match < count && strcmp(name, expected[match]) != 0) ++match;
+        REQUIRE(match < count && !(seen & (1u << match)));
+        seen |= 1u << match;
+        int fd = open(name, O_RDONLY | O_NOFOLLOW);
+        struct stat status;
+        struct mach_header_64 file;
+        REQUIRE(fd >= 0 && fstat(fd, &status) == 0 && S_ISREG(status.st_mode));
+        REQUIRE(read(fd, &file, sizeof(file)) == sizeof(file));
+        REQUIRE(file.magic == MH_MAGIC_64 && file.cputype == CPU_TYPE_ARM64);
+        REQUIRE(file.filetype == loaded->filetype && file.ncmds == loaded->ncmds);
+        REQUIRE(!(loaded->flags & MH_DYLIB_IN_CACHE));
+        REQUIRE(close(fd) == 0);
+        message("ABI loaded file: ");
+        message(name);
+        message("\n");
+    }
+    int fd = open("/usr/lib/dyld", O_RDONLY | O_NOFOLLOW);
+    struct stat loader_status;
+    struct mach_header_64 loader;
+    REQUIRE(fd >= 0 && fstat(fd, &loader_status) == 0 && S_ISREG(loader_status.st_mode));
+    REQUIRE(read(fd, &loader, sizeof(loader)) == sizeof(loader));
+    REQUIRE(loader.magic == MH_MAGIC_64 && loader.cputype == CPU_TYPE_ARM64 && loader.filetype == MH_DYLINKER);
+    REQUIRE(close(fd) == 0);
+    message("ABI dyld files PASS: cache=none images=9\n");
+}
 
 static int reap(pid_t child)
 {
@@ -191,6 +245,7 @@ int main(int argc, char **argv)
     REQUIRE(console >= 0);
     for (int fd = 0; fd < 3; ++fd) REQUIRE(dup2(console, fd) == fd);
     if (console > 2) close(console);
+    dyld_files_gate();
     message("ABI stage 2 PASS: dynamically linked hello world\n");
 
     /* Legacy CPU-capability bits from this XNU release: FEAT_LSE and LSE2. */

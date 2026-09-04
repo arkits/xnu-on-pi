@@ -13,6 +13,10 @@ import re
 import subprocess
 
 project = Path(__file__).resolve().parent.parent
+source_record = json.loads(subprocess.run(
+    ["python3", str(project / "support/apple-sources.py"), "--json"],
+    text=True, capture_output=True, check=True).stdout)
+deployment = source_record["release"].removeprefix("macOS ")
 build = project / "build"
 work = build / "runtime-link"
 work.mkdir(parents=True, exist_ok=True)
@@ -94,7 +98,7 @@ require(symbols([build / "userland/abi-probe.o", build / "system-runtime/init.o"
 for name in components:
     write_tbd(name, definitions[name])
 
-base = ["xcrun", "ld", "-arch", "arm64", "-dylib", "-platform_version", "macos", "26.4", "26.4",
+base = ["xcrun", "ld", "-arch", "arm64", "-dylib", "-platform_version", "macos", deployment, deployment,
         "-dead_strip", "-dead_strip_dylibs", "-no_implicit_dylibs", "-fixup_chains"]
 
 def link(name):
@@ -155,4 +159,5 @@ dyld = root / "usr/lib/dyld"
 dyld.write_bytes((build / "dyld-products/Release/dyld").read_bytes())
 dyld.chmod(0o755)
 (work / "exports.json").write_text(json.dumps({k: sorted(v) for k, v in needed.items()}, indent=2) + "\n")
+(work / "sources.json").write_text(json.dumps(source_record, indent=2) + "\n")
 print(f"Runtime linked with {len(actual)} exports after {iteration + 1} closure passes")
