@@ -12,16 +12,54 @@ and all ABI stages plus 2048 SMP cycles passing. See [entropy.md](entropy.md).
 Cold-boot/reboot repetition remains an unreported follow-up check. Preserve the
 validated entropy images and the earlier script-init recovery images.
 
-1. **Complete shell_cmds coverage.** The full directory/product inventory and
-   first 15 standalone commands are in [shell-commands.md](shell-commands.md).
-   Continue with the queued commands and their runtime/kernel requirements. Add commands in small dependency batches;
-   prioritize file/directory operations, inspection, scripts and storage tools.
-   Recompute exports from actual consumers and retain accounts/fenv as needed.
-   Commands needing sockets or absent services must have explicit deferred status;
-   do not reintroduce launchd or networking to satisfy their link dependencies.
-   Acceptance: command-specific behavior tests, pipelines/redirections, job
-   control and strict source/runtime audits. The inventory must account for the
-   full source set even when particular commands remain blocked.
+1. **Complete shell_cmds coverage in dependency batches.** The first 15
+   standalone commands passed on Pi 5 and are committed as `3ea920a`.
+   The full cohort is accounted for in [shell-commands.md](shell-commands.md).
+   Execute the following sequence; an unbuilt command stays queued until its
+   build and runtime requirements have been measured.
+
+   - **Batch 2: script environment and paths.** Add env (including envopts),
+     mktemp, realpath and getopt. Test env clearing/unsetting and exec failures;
+     temporary files/directories, permissions and invalid templates; canonical
+     paths, symlinks and missing paths; option parsing and error status. Exercise
+     mktemp through the existing kernel-backed random implementation.
+   - **Batch 3: traversal and subprocesses.** Add find and xargs. Audit FTS,
+     regex, ACL/xattr and account lookups in find; inspect the Apple posix_spawnp
+     branch and argument limits in xargs. Test nested trees, symlinks, pruning,
+     spaces/newlines with NUL delimiters, exec batching, child failures and
+     parallel execution. Use disposable RAM-root fixtures for deletion tests.
+   - **Batch 4: formatting and numeric tools.** Add hexdump/od, expr, seq, jot
+     and what. Handle generated parser and regex closure for expr, multi-source
+     hexdump formatting, numeric limits, malformed input and binary data.
+     Retain fenv support and audit any additional math exports.
+   - **Batch 5: process and local system tools.** Evaluate apply, nice, nohup,
+     renice, time, killall, lockf, shlock, chroot, hostname, date, systime,
+     path_helper and whereis. Split these further when their dependencies differ.
+     Check priority/permission behavior, process enumeration, lock contention,
+     signals, paths and clock policy. systime uses Mach host statistics; it is
+     not a clock-setting utility. Isolate date clock-setting tests from baseline
+     time checks. Confirm hostname behavior with sockets still disabled.
+   - **Batch 6: account/session and service-dependent work.** Design a local
+     account-only id/groups/whoami path using retained Libinfo. Assess logname,
+     users, who and w/uptime against init's lack of login records. Keep su/PAM,
+     accounting-dependent lastcomm, locate's database pipeline, script's PTY
+     path, stdbuf's preload behavior and shell history/wrappers explicitly
+     deferred until their individual requirements and useful behavior are clear.
+
+   For every batch, compile upstream sources first and document actual missing
+   symbols before changing providers. Recompute runtime exports from all
+   consumers; audit every installed executable and aliases. Add command-specific
+   guest tests and run the console, no-sockets and random API gates, then request
+   Pi 5 validation of a separately named image. Rerun the full ABI gate whenever
+   shared runtime or kernel implementation changes. Record exact hashes, tests
+   and hardware results before committing each accepted batch. Preserve accounts,
+   fenv, Mach-message fixes and general digest/PRNG providers; do not restore
+   launchd or networking to satisfy command dependencies.
+
+   Track root-image space as binaries are added; measure usage before increasing
+   the current 8 MiB RAM root. Keep install paths and aliases in the build
+   manifest as the command set grows. Inventory cp/mv/rm/mkdir and other file
+   utilities separately in their source package before the storage milestone.
 
 2. **SD storage and persistent HFS+.** Identify the Pi 5 controller, pin/clock/
    power setup, firmware handoff and I/O Kit block-device integration. Bring up

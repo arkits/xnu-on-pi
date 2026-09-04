@@ -47,7 +47,7 @@ ARMv8 instruction compatibility. Accounts/fenv providers remain available.
 | sleep | Installed standalone `/bin/sleep`; behavior covered by guest command gate. |
 | stdbuf | Deferred: preload/helper-library behavior needs dyld/runtime assessment. |
 | su | Deferred: PAM/security session and audit dependencies; no authentication service staged. |
-| systime | Queued: inspect clock utility requirements before exposing clock changes. |
+| systime | Queued: Mach host CPU statistics and reporting behavior. |
 | tee | Installed standalone `/bin/tee`; behavior covered by guest command gate. |
 | test | Installed standalone `/bin/test`; behavior covered by guest command gate. |
 | time | Queued: compile, audit runtime exports and add command-specific behavior coverage. |
@@ -98,3 +98,6 @@ Pi 5 on 2026-09-04: `COMMANDS PASS: 15 standalone utilities, arguments, status,
 files and pipelines`. Tested image:
 `loader/build/bcm2712/shell-commands/sdcard.img`.
 Artifact hash and logs are recorded in `build/shell-commands-manifest.json`.
+
+First batch committed as `3ea920a`. The ordered remaining batches and their
+acceptance checks are in [next-steps.md](next-steps.md).
