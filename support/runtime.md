@@ -4,8 +4,8 @@ The first runtime is an ARM64/Cortex-A72 ABI probe on the embedded HFS+ RAM
 disk. It uses source-built Apple components, dyld's static bootstrap libc,
 ordinary process dylibs, and a minimal libSystem initializer. Libc exports are
 retained according to the probe and component dependency closure. A separate
-[console profile](launchd.md) extends that runtime for Apple's historical
-launchd and a source-built `/bin/sh`; neither profile is a general macOS runtime.
+[console profile](console.md) extends that runtime for script-driven init
+and a source-built `/bin/sh`; neither profile is a general macOS runtime.
 
 ## Release lock
 
@@ -29,8 +29,8 @@ gitlinks remain the record of local port commits. No check fetches or changes
 source repositories. These local commits must be published before a remote
 clone can reproduce them from the parent gitlinks.
 
-The console profile builds shell_cmds, Expat and Libinfo; zsh remains deferred.
-Historical launchd has an explicit version exception in the source lock.
+The console profile builds shell_cmds and Libinfo; Expat and zsh remain deferred.
+Historical launchd is retired from the active source lock.
 Userspace dispatch is
 not linked; the kernel's existing firehose archive uses libdispatch separately.
 BearSSL and CoreOSMakefiles have explicit roles outside Apple's runtime release

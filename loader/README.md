@@ -30,7 +30,7 @@ done
 make -f support/kernel.mk BOARD=BCM2712
 
 # Build this once if build/root/console.hfs does not already exist.
-make -f support/launchd.mk root
+make -f support/console.mk root
 
 make -C loader BOARD=bcm2712 DIAGNOSTIC=0 \
   ROOT_IMAGE=../build/root/console.hfs \
@@ -189,14 +189,14 @@ console gate also works:
 
 ```sh
 make -C loader BOARD=bcm2711 ROOT_IMAGE=../build/root/console.hfs all
-python3 support/launchd-test.py
+python3 support/console-test.py --no-sockets
 ```
 
 If the kernel/root need rebuilding, use the existing project build flow:
 
 ```sh
-make -f support/launchd.mk all
-make -f support/launchd.mk root
+make -f support/console.mk all
+make -f support/console.mk root
 ```
 
 The loader now derives usable memory from QEMU's supplied FDT too. With the

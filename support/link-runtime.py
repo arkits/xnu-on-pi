@@ -39,9 +39,9 @@ components = {
     "dyld": ["libdyld-products/Release/libdyld.dylib"],
 }
 if args.profile == "console":
-    console_objects = json.loads((build / "launchd/objects.json").read_text())["components"]
+    console_objects = json.loads((build / "console/objects.json").read_text())["components"]
     components["info"] = [str(Path(p).relative_to(build)) for p in console_objects["info"]]
-    components["c"].append("launchd/extra/standalone_fenv.o")
+    components["c"].append("console/extra/standalone_fenv.o")
 install = {name: "/usr/lib/system/libsystem_" + name + ".dylib" for name in components}
 install["dyld"] = "/usr/lib/system/libdyld.dylib"
 aliases = {name: {} for name in components}

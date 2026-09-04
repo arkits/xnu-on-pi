@@ -1,5 +1,5 @@
 #!/usr/bin/env python3
-"""Build the historical Apple launchd port and release-matched console shell."""
+"""Build the script-driven init and release-matched console shell."""
 import argparse
 import json
 from pathlib import Path
@@ -8,9 +8,8 @@ import subprocess
 OBJECTS = {}
 
 ROOT = Path(__file__).resolve().parents[1]
-BUILD = ROOT / 'build/launchd'
+BUILD = ROOT / 'build/console'
 SDK = Path('/Library/Developer/CommandLineTools/SDKs/MacOSX26.5.sdk')
-SRC = ROOT / 'launchd/launchd/src'
 SH = ROOT / 'shell_cmds/sh'
 
 
@@ -45,31 +44,13 @@ FLAGS = ['-target', f'arm64-apple-macos{release}', '-mcpu=cortex-a72', '-isysroo
          '-Wno-deprecated-declarations']
 
 if args.stage == 'objects':
-    mig = BUILD / 'mig'
-    mig.mkdir(exist_ok=True)
-    for name in ['protocol_vproc', 'protocol_job_reply', 'launchd_internal', 'notify', 'exc']:
-        source = SRC / (name + '.defs') if name not in ['notify', 'exc'] else ROOT / 'xnu/osfmk/mach' / (name + '.defs')
-        run(['xcrun', 'mig', '-arch', 'arm64', '-isysroot', SDK,
-             '-I' + str(SRC), '-I' + str(ROOT / 'xnu/osfmk'),
-             '-header', name + '.h', '-sheader', name + 'Server.h',
-             '-user', name + 'User.c', '-server', name + 'Server.c', source], cwd=mig)
     compile_sources([ROOT / 'Libsystem/standalone_fenv.c'], [], BUILD / 'extra')
     info = ROOT / 'Libinfo/lookup.subproj'
-    compile_sources([info / (n + '.c') for n in ['file_module', 'si_data', 'ils', 'thread_data', 'standalone']] + [ROOT / 'Libinfo/gen.subproj/getifaddrs.c'],
+    compile_sources([info / (n + '.c') for n in ['file_module', 'si_data', 'ils', 'thread_data', 'standalone']],
                     ['-I' + str(info), '-I' + str(ROOT / 'Libinfo/Libinfo')], BUILD / 'info')
-    flags = ['-I' + str(SRC), '-I' + str(mig), '-include', 'spawn.h',
-             '-include', str(ROOT / 'xnu/libsyscall/wrappers/spawn/spawn_private.h')]
-    daemon = ['launchd', 'launchd_core_logic', 'launchd_runtime', 'launchd_unix_ipc', 'launchd_runtime_kill']
-    generated = ['protocol_vprocServer', 'protocol_job_replyUser', 'launchd_internalUser',
-                 'launchd_internalServer', 'notifyServer', 'excServer']
-    compile_sources([SRC / (n + '.c') for n in daemon] + [mig / (n + '.c') for n in generated], flags, BUILD / 'daemon')
-    compile_sources([SRC / (n + '.c') for n in ['liblaunch', 'libbootstrap', 'libvproc']] +
-                    [mig / 'protocol_vprocUser.c'], flags, BUILD / 'liblaunch')
-    expat = ROOT / 'expat/expat/lib'
-    compile_sources([expat / (n + '.c') for n in ['xmlparse', 'xmlrole', 'xmltok']],
-                    ['-I' + str(ROOT / 'expat'), '-I' + str(expat), '-DHAVE_EXPAT_CONFIG_H'], BUILD / 'xml')
-    compile_sources([SRC / 'launchctl_standalone.c'], flags + ['-I' + str(expat), '-I' + str(ROOT / 'hfs/core'), '-Wall', '-Wextra', '-Werror'], BUILD / 'client')
-    compile_sources([ROOT / 'userspace/console-probe.c'], flags + ['-Wall', '-Wextra', '-Werror'], BUILD / 'probe')
+    flags = ['-Wall', '-Wextra', '-Werror']
+    compile_sources([ROOT / 'userspace/init.c'], flags + ['-I' + str(ROOT / 'hfs/core')], BUILD / 'init')
+    compile_sources([ROOT / 'userspace/console-probe.c'], flags, BUILD / 'probe')
     shbuild = BUILD / 'shell'
     shbuild.mkdir(exist_ok=True)
     for tool in ['mknodes', 'mksyntax']:
@@ -83,10 +64,9 @@ if args.stage == 'objects':
     sources += [shbuild / (n + '.c') for n in ['builtins', 'nodes', 'syntax']]
     compile_sources(sources, ['-DSHELL', '-DNO_HISTORY', '-I' + str(SH), '-I' + str(shbuild)], shbuild)
     binaries = {
-        'launchd': OBJECTS['daemon'] + OBJECTS['liblaunch'],
-        'launchctl': OBJECTS['client'] + OBJECTS['liblaunch'] + OBJECTS['xml'],
+        'launchd': OBJECTS['init'],
         'sh': OBJECTS['shell'],
-        'console-probe': OBJECTS['probe'] + OBJECTS['liblaunch'],
+        'console-probe': OBJECTS['probe'],
     }
     for name, objects in binaries.items():
         run(['xcrun', 'ld', '-r', '-arch', 'arm64', '-o', BUILD / (name + '-all.o'), *objects])
@@ -106,11 +86,11 @@ else:
         shutil.rmtree(root)
     shutil.copytree(ROOT / 'build/console-runtime-root', root)
     for directory in ['sbin', 'bin', 'dev', 'tmp', 'etc', 'var/tmp', 'var/run', 'var/log', 'var/root',
-                      'usr/libexec', 'System/Library/LaunchDaemons']:
+                      'usr/libexec']:
         (root / directory).mkdir(parents=True, exist_ok=True)
-    for name, directory in [('launchd', 'sbin'), ('launchctl', 'bin'), ('sh', 'bin'), ('console-probe', 'usr/libexec')]:
+    for name, directory in [('launchd', 'sbin'), ('sh', 'bin'), ('console-probe', 'usr/libexec')]:
         shutil.copy2(BUILD / name, root / directory / name)
-    shutil.copy2(ROOT / 'userspace/LaunchDaemons/org.xnu-on-pi.console.plist', root / 'System/Library/LaunchDaemons')
+    shutil.copy2(ROOT / 'userspace/rc', root / 'etc/rc')
     (root / 'etc/master.passwd').write_text('root:*:0:0::0:0:System Administrator:/var/root:/bin/sh\n')
     (root / 'etc/master.passwd').chmod(0o600)
     (root / 'etc/passwd').write_text('root:*:0:0:System Administrator:/var/root:/bin/sh\n')

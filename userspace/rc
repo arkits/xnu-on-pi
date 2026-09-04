@@ -1,0 +1,17 @@
+# Startup policy for the standalone RAM-root console. Run by /bin/sh.
+case "$1" in
+start)
+    /sbin/launchd --prepare-root || exit 1
+    echo 'rc: startup complete'
+    ;;
+console)
+    export HOME=/var/root PATH=/bin:/sbin:/usr/bin:/usr/sbin TERM=vt100
+    export PS1='darwin# '
+    cd / || exit 1
+    exec /bin/sh -i
+    ;;
+stop)
+    echo 'rc: shutdown'
+    ;;
+*) exit 1 ;;
+esac

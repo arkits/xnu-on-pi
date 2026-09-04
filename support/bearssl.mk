@@ -12,7 +12,6 @@ BEARSSL_CFLAGS := $(BEARSSL_ARCH_FLAGS) -isysroot $(BEARSSL_SDK) \
 	-I$(BEARSSL_SRC)/inc -I$(BEARSSL_SRC)/src
 BEARSSL_SOURCES := hash/md5.c hash/sha1.c hash/sha2small.c hash/sha2big.c \
 	mac/hmac.c rand/hmac_drbg.c \
-	symcipher/aes_ct.c symcipher/aes_ct_enc.c symcipher/aes_ct_cbcenc.c \
 	codec/dec32le.c codec/enc32le.c codec/dec32be.c codec/enc32be.c codec/dec64be.c codec/enc64be.c
 BEARSSL_OBJECTS := $(addprefix $(BEARSSL_BUILD)/,$(BEARSSL_SOURCES:.c=.o))
 
@@ -24,6 +23,7 @@ $(BEARSSL_BUILD)/%.o: $(BEARSSL_SRC)/src/%.c $(PROJECT_DIR)/support/bearssl.mk
 	$(BEARSSL_CC) $(BEARSSL_CFLAGS) -MMD -MP -c $< -o $@
 
 $(BEARSSL_BUILD)/libbearssl_kernel.a: $(BEARSSL_OBJECTS)
+	rm -f $@
 	$(BEARSSL_AR) rcs $@ $^
 
 -include $(BEARSSL_OBJECTS:.o=.d)

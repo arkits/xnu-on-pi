@@ -65,11 +65,6 @@
       "commit": "298787009e5432c5e4c378a077f98267077e3495"
     },
     {
-      "project": "expat",
-      "tag": "expat-45",
-      "commit": "7e3db8d338fc840348119d3a877eef2e7b41928b"
-    },
-    {
       "project": "Libinfo",
       "tag": "Libinfo-600",
       "commit": "39b70c515baee5b609e7e91693edbd934b6845a1"
@@ -79,6 +74,11 @@
     {
       "project": "zsh",
       "tag": "zsh-118"
+    },
+    {
+      "project": "expat",
+      "tag": "expat-45",
+      "commit": "7e3db8d338fc840348119d3a877eef2e7b41928b"
     }
   ],
   "build_support": [
@@ -96,12 +96,12 @@
       "note": "Explicit standalone digest provider, not an Apple release component."
     }
   ],
-  "historical_projects": [
+  "retired_projects": [
     {
       "project": "launchd",
       "tag": "launchd-258.25",
       "commit": "613b191503acf5c7feb576ac25d3952091a60d40",
-      "note": "Explicit pre-XPC launchd port; not a macOS 26.4 release component."
+      "note": "Retained source history; replaced by script-driven init and excluded from active builds."
     }
   ]
 }
