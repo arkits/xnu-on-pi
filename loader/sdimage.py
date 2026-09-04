@@ -30,7 +30,40 @@ display_auto_detect=0
 """
 
 
-def create_image(loader: Path, dtb: Path, output: Path):
+def long_name_entries(name: str, alias: bytes):
+    """VFAT UTF-16 entries preceding an 8.3 alias, in on-disk order."""
+    checksum = 0
+    for byte in alias:
+        checksum = (((checksum & 1) << 7) + (checksum >> 1) + byte) & 0xff
+    encoded = name.encode('utf-16le')
+    units = list(struct.unpack('<' + 'H' * (len(encoded) // 2), encoded)) + [0]
+    units += [0xffff] * (-len(units) % 13)
+    result = bytearray()
+    count = len(units) // 13
+    for ordinal in range(count, 0, -1):
+        entry = bytearray(32)
+        entry[0] = ordinal | (0x40 if ordinal == count else 0)
+        entry[11] = 0x0f
+        entry[13] = checksum
+        for offset, unit in zip((1, 3, 5, 7, 9, 14, 16, 18, 20, 22, 24, 28, 30),
+                                units[(ordinal - 1) * 13:ordinal * 13]):
+            struct.pack_into('<H', entry, offset, unit)
+        result.extend(entry)
+    return result
+
+
+def directory_entry(name: bytes, cluster: int, size: int, attributes=0x20):
+    entry = bytearray(32)
+    entry[:11] = name
+    entry[11] = attributes
+    for offset in (16, 18, 24):
+        struct.pack_into('<H', entry, offset, 0x21)  # 1980-01-01
+    struct.pack_into('<H', entry, 20, cluster >> 16)
+    struct.pack_into('<HI', entry, 26, cluster & 0xffff, size)
+    return entry
+
+
+def create_image(loader: Path, dtb: Path, output: Path, overlays: Path):
     payload = loader.read_bytes()
     tree = dtb.read_bytes()
     if not payload or len(payload) >= 0x2000000 - 0x80000:
@@ -40,7 +73,13 @@ def create_image(loader: Path, dtb: Path, output: Path):
     if struct.unpack_from('>I', tree, 4)[0] != len(tree) or b'brcm,bcm2712\0' not in tree:
         raise ValueError('DTB size or BCM2712 identity is invalid')
     files = [(b'LOADER  IMG', payload), (b'CONFIG  TXT', CONFIG), (b'PI5     DTB', tree)]
-    used = 1 + sum((len(data) + SECTOR - 1) // SECTOR for _, data in files)
+    overlay_files = [('bcm2712d0.dtbo', b'BCM271~1DTB'), ('overlay_map.dtb', b'OVERLA~1DTB')]
+    for name, alias in overlay_files:
+        blob = (overlays / name).read_bytes()
+        if len(blob) < 40 or blob[:4] != bytes.fromhex('d00dfeed') or struct.unpack_from('>I', blob, 4)[0] != len(blob):
+            raise ValueError(f'invalid firmware overlay blob: {name}')
+        files.append((alias, blob))
+    used = 2 + sum((len(data) + SECTOR - 1) // SECTOR for _, data in files)
     if used > CLUSTERS:
         raise ValueError('boot files exceed the FAT32 volume')
 
@@ -56,7 +95,7 @@ def create_image(loader: Path, dtb: Path, output: Path):
     struct.pack_into('<IHHIHH', boot, 36, FAT_SECTORS, 0, 0, 2, 1, 6)
     boot[64] = 0x80
     boot[66] = 0x29
-    boot[67:71] = hashlib.sha256(payload + tree).digest()[:4]
+    boot[67:71] = hashlib.sha256(b''.join(data for _, data in files)).digest()[:4]
     boot[71:82] = b'XNUPI5     '
     boot[82:90] = b'FAT32   '
     boot[510:512] = b'\x55\xaa'
@@ -65,11 +104,11 @@ def create_image(loader: Path, dtb: Path, output: Path):
     struct.pack_into('<III', fsinfo, 484, 0x61417272, CLUSTERS - used, used + 2)
     struct.pack_into('<I', fsinfo, 508, 0xaa550000)
     fat = bytearray(FAT_SECTORS * SECTOR)
-    struct.pack_into('<III', fat, 0, 0x0ffffff8, 0xffffffff, 0x0fffffff)
-    directory = bytearray(SECTOR)
-    directory[:11] = b'XNUPI5     '
-    directory[11] = 8
-    next_cluster = 3
+    struct.pack_into('<IIII', fat, 0, 0x0ffffff8, 0xffffffff, 0x0fffffff, 0x0fffffff)
+    directory = directory_entry(b'XNUPI5     ', 0, 0, 8)
+    overlay_directory = directory_entry(b'.          ', 3, 0, 0x10)
+    overlay_directory += directory_entry(b'..         ', 0, 0, 0x10)
+    next_cluster = 4
     extents = []
     for index, (name, data) in enumerate(files, start=1):
         count = (len(data) + SECTOR - 1) // SECTOR
@@ -77,20 +116,24 @@ def create_image(loader: Path, dtb: Path, output: Path):
         for cluster in range(first, first + count):
             following = cluster + 1 if cluster + 1 < first + count else 0x0fffffff
             struct.pack_into('<I', fat, cluster * 4, following)
-        entry = index * 32
-        directory[entry:entry + 11] = name
-        directory[entry + 11] = 0x20
-        for offset in (16, 18, 24):
-            struct.pack_into('<H', directory, entry + offset, 0x21)  # 1980-01-01
-        struct.pack_into('<H', directory, entry + 20, first >> 16)
-        struct.pack_into('<HI', directory, entry + 26, first & 0xffff, len(data))
+        entry = directory_entry(name, first, len(data))
+        if index <= 3:
+            directory += entry
+        else:
+            overlay_directory += long_name_entries(overlay_files[index - 4][0], name)
+            overlay_directory += entry
         extents.append((DATA_START + first - 2, data))
         next_cluster += count
+    directory += directory_entry(b'OVERLAYS   ', 3, 0, 0x10)
+    assert len(directory) < SECTOR and len(overlay_directory) < SECTOR
+    directory += bytes(SECTOR - len(directory))
+    overlay_directory += bytes(SECTOR - len(overlay_directory))
 
     output.parent.mkdir(parents=True, exist_ok=True)
     if output.is_symlink() or (output.exists() and not output.is_file()):
         raise ValueError('output must be a regular file, never a device or symlink')
-    if output.resolve() in (loader.resolve(), dtb.resolve()):
+    if output.resolve() in (loader.resolve(), dtb.resolve(),
+                            *(overlays.joinpath(name).resolve() for name, _ in overlay_files)):
         raise ValueError('output must not overwrite an input')
     # Build alongside the destination, then replace only the completed image.
     with tempfile.TemporaryDirectory(prefix='sdimage-', dir=output.parent) as temporary:
@@ -109,10 +152,11 @@ def create_image(loader: Path, dtb: Path, output: Path):
             write_sector(RESERVED, fat)
             write_sector(RESERVED + FAT_SECTORS, fat)
             write_sector(DATA_START, directory)
+            write_sector(DATA_START + 1, overlay_directory)
             for sector, data in extents:
                 write_sector(sector, data)
         staged.replace(output)
-    print(f'{output}: 129 MiB, MBR + FAT32; loader.img, config.txt, pi5.dtb')
+    print(f'{output}: 129 MiB, MBR + FAT32; loader.img, config.txt, pi5.dtb, D0 overlay + map')
     print(f'DTB SHA256: {hashlib.sha256(tree).hexdigest()}')
 
 
@@ -121,9 +165,10 @@ def main():
     parser.add_argument('--loader', type=Path, required=True)
     parser.add_argument('--dtb', type=Path, required=True)
     parser.add_argument('--output', type=Path, required=True)
+    parser.add_argument('--overlays', type=Path, help='default: overlays beside the DTB')
     args = parser.parse_args()
     try:
-        create_image(args.loader, args.dtb, args.output)
+        create_image(args.loader, args.dtb, args.output, args.overlays or args.dtb.parent / 'overlays')
     except (OSError, ValueError) as error:
         parser.exit(1, f'{error}\n')
 

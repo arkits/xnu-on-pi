@@ -29,6 +29,7 @@ KERNEL ?= ../xnu/BUILD/obj/DEVELOPMENT_ARM64_$(BOARD_UPPER)/kernel.development.$
 ROOT_IMAGE ?= ../build/root/root.hfs
 ELF := $(BUILD_DIR)/loader.elf
 IMAGE := $(BUILD_DIR)/loader.img
+OVERLAYS ?= $(dir $(DTB))overlays
 
 SWIFTFLAGS := \
 	-target aarch64-none-none-elf \
@@ -137,8 +138,8 @@ run:
 endif
 
 ifeq ($(BOARD),bcm2712)
-sdcard: $(IMAGE) $(DTB)
-	python3 sdimage.py --loader $(IMAGE) --dtb $(DTB) --output $(BUILD_DIR)/sdcard.img
+sdcard: $(IMAGE) $(DTB) $(OVERLAYS)/bcm2712d0.dtbo $(OVERLAYS)/overlay_map.dtb
+	python3 sdimage.py --loader $(IMAGE) --dtb $(DTB) --overlays $(OVERLAYS) --output $(BUILD_DIR)/sdcard.img
 else
 sdcard:
 	$(error sdcard currently targets real Pi 5 hardware only)

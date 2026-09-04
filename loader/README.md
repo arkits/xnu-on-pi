@@ -16,10 +16,16 @@ Python dependencies and does not mount images or access raw disks.
 
 ```sh
 cd /Users/tansanrao/work/xnu-on-pi
-mkdir -p loader/build/firmware
+mkdir -p loader/build/firmware/overlays
+firmware_revision=2768f6105ab38838934f9cfb3c5e5c16326d8a01
 curl -fL --retry 3 \
-  https://raw.githubusercontent.com/raspberrypi/firmware/master/boot/bcm2712-rpi-5-b.dtb \
+  "https://raw.githubusercontent.com/raspberrypi/firmware/$firmware_revision/boot/bcm2712-rpi-5-b.dtb" \
   -o loader/build/firmware/bcm2712-rpi-5-b.dtb
+for overlay in bcm2712d0.dtbo overlay_map.dtb; do
+  curl -fL --retry 3 \
+    "https://raw.githubusercontent.com/raspberrypi/firmware/$firmware_revision/boot/overlays/$overlay" \
+    -o "loader/build/firmware/overlays/$overlay"
+done
 
 make -f support/kernel.mk BOARD=BCM2712
 
@@ -40,13 +46,18 @@ SWIFTC=/Users/tansanrao/Library/Developer/Toolchains/swift-DEVELOPMENT-SNAPSHOT-
 The output is `loader/build/bcm2712/xnu/sdcard.img`, a 129 MiB disk
 image with an MBR and one 128 MiB FAT32 partition. Rebuilding replaces this
 regular image file atomically. The build prints the DTB's SHA256 for your log.
-You can also supply a `bcm2712-rpi-5-b.dtb` from a working Pi 5 OS installation.
+You can also supply a `bcm2712-rpi-5-b.dtb` and the two overlays from a working
+Pi 5 OS installation. `OVERLAYS` defaults to the `overlays` directory beside
+the supplied DTB and can be overridden on the make command line.
 The official DTB tested during development had SHA256
 `399caff4dcf03c55e20b6a4a7907dd8bd1c0cc42a9fc79e0b3b2ad4f7511585a`.
-The download tracks upstream master, so a later download may differ.
+The commands pin the tested firmware revision. The D0 overlay's SHA256 is
+`b73210c9256ff4b4963365f9acc49c0f7449f17eeddf21355e23dd011da899ec`,
+and the overlay map's is
+`8c3a5e0c5e6f22490fae73bcdd99f7cb71c2e0e4cf693ad621b0f180b74c9bbe`.
 
-The FAT partition contains `loader.img`, `pi5.dtb` (the supplied DTB), and this
-`config.txt`:
+The FAT partition contains `loader.img`, `pi5.dtb` (the supplied DTB),
+`overlays/bcm2712d0.dtbo`, `overlays/overlay_map.dtb`, and this `config.txt`:
 
 ```ini
 [pi5]
@@ -65,6 +76,13 @@ The DTB is placed at 256 MiB so firmware cannot put it in the loader's BSS,
 stack, or embedded payload area below 32 MiB. Pi 5's normal EEPROM bootloader
 supplies its firmware/PSCI stage; no custom `armstub` is supplied. The card
 needs an existing working Pi 5 EEPROM boot configuration that includes SD boot.
+
+Firmware automatically selects the D0 overlay when needed. Its UART10
+interrupt is SPI 120 (INTID 152), while C1 uses SPI 121 (INTID 153).
+The loader reads that interrupt from the firmware FDT and prints
+`UART RX INTID` before translating it into XNU's Apple device tree. Keep
+the D0 overlay on the card: without it, the base DTB describes the wrong
+receive interrupt on D0 even though polled UART output still works.
 
 ## Flash with dd
 
@@ -190,15 +208,23 @@ that range. `DIAGNOSTIC=1` also works on QEMU and outputs to
 
 ```sh
 python3 loader/test-loader.py \
-  --dtb loader/build/firmware/bcm2712-rpi-5-b.dtb
+  --dtb loader/build/firmware/bcm2712-rpi-5-b.dtb \
+  --d0-overlay loader/build/firmware/overlays/bcm2712d0.dtbo
 ```
 
 The tests compile the production FDT reader on the host, exercise 8 GiB,
 discontiguous/high memory, reservations, and malformed inputs, then verify
-MBR/FAT file chains and image contents. All test outputs use temporary files.
+MBR/FAT file chains, overlay long filenames, and image contents. With
+`--d0-overlay`, the test uses `fdtoverlay` to apply the official overlay and
+checks that the production FDT reader selects INTID 152. All test outputs
+use temporary files.
 The loader/FDT tests and the Pi 4 QEMU launchd shell regression pass. The Pi 5
-loader diagnostic has passed on real hardware. The full Pi 5 XNU shell image is
-the current hardware candidate and still requires its first real boot result.
+loader diagnostic and the full XNU-to-launchd-to-interactive-shell path have
+passed on real Pi 5 D0 hardware. Candidate 12's firmware-derived INTID 152
+restores UART input. The hardware console probe passes console descriptors,
+foreground tty, filesystem I/O, floating-point state, Mach bootstrap, and
+fork/exec; launchd also respawns the shell after exit 23. The recorded run
+and exact image hashes are in `_archive/xnu-bcm2712-real-hardware-bringup.md`.
 
 ## References
 

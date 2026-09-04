@@ -691,6 +691,7 @@ private func writeCPUNode(
 private func buildAppleDeviceTree(
     at address: UInt64,
     counterFrequency: UInt32,
+    uartINTID: UInt32,
     rootAddress: UInt64,
     rootSize: UInt64
 ) -> UInt64 {
@@ -767,8 +768,8 @@ private func buildAppleDeviceTree(
     tree.stringProperty("compatible", "arm,pl011")
     tree.uint32Property("AAPL,phandle", 1)
     tree.uint32Property("interrupt-parent", 2)
-    // Native-endian cells: INTID 153 (SPI 121), level, priority 0xa0, CPU 0.
-    tree.uint32QuadProperty("interrupts", 153, 1, 0xa0, 0)
+    // Native-endian cells: firmware-selected INTID, level, priority, CPU 0.
+    tree.uint32QuadProperty("interrupts", uartINTID, 1, 0xa0, 0)
     tree.uint64PairProperty(
         "reg",
         uartOffset,
@@ -973,6 +974,7 @@ public func loaderMain(
     let firmware = tree.read(kernelBase: kernelPhysicalBase, pi5: pi5)
     actualMemorySize = firmware.totalRAM
     physicalMemorySize = min(firmware.usableEnd, mappedRAMEnd)
+    write("UART RX INTID: "); writeHex(UInt64(firmware.uartINTID)); write("\n")
     write("Total firmware RAM: "); writeHex(actualMemorySize); write("\n")
     reportFirmwareRange("XNU usable", kernelPhysicalBase, physicalMemorySize - kernelPhysicalBase)
     if pi5 {
@@ -1031,6 +1033,7 @@ public func loaderMain(
     let deviceTreeLength = buildAppleDeviceTree(
         at: deviceTreeAddress,
         counterFrequency: UInt32(counterFrequency),
+        uartINTID: firmware.uartINTID,
         rootAddress: rootAddress,
         rootSize: rootSize
     )

@@ -8,6 +8,7 @@ struct FirmwareInfo {
     var psciSMC = false
     var cpuMask: UInt32 = 0
     var psciCPUs: UInt32 = 0
+    var uartINTID: UInt32 = 0
 
     var usableEnd: UInt64 { min(bankEnd, reservedFrom) & ~UInt64(4095) }
 }
@@ -141,13 +142,18 @@ struct FirmwareTree {
         if pi5 && (!info.psciSMC || info.psciCPUs != 4) {
             firmwareFail("Pi 5 requires firmware PSCI/SMC CPU nodes")
         }
+        if pi5 {
+            guard info.uartINTID != 0 else { firmwareFail("Pi 5 debug UART missing or disabled") }
+        } else {
+            info.uartINTID = 153
+        }
         // Nothing retains pointers into the FDT after read() returns. Its
         // backing storage can be reclaimed unless firmware explicitly reserved it.
         guard info.usableEnd > kernelBase else { firmwareFail("no usable RAM at XNU load address") }
         return info
     }
 
-    // role: 0 ordinary node, 1 /cpus, 2 /reserved-memory.
+    // role: 0 ordinary node, 1 /cpus, 2 /reserved-memory, 3 Pi 5 SoC bus.
     private func walk(
         _ cursor: inout Int, depth: Int, parentRole: Int,
         addressCells: Int, sizeCells: Int, enabled: Bool,
@@ -164,7 +170,9 @@ struct FirmwareTree {
         var role = 0
         if depth == 1 && equals(name, end: structureEnd, "cpus") { role = 1 }
         if depth == 1 && equals(name, end: structureEnd, "reserved-memory") { role = 2 }
+        if depth == 1 && equals(name, end: structureEnd, "soc@107c000000") { role = 3 }
         let psci = depth == 1 && equals(name, end: structureEnd, "psci")
+        let debugUART = pi5 && parentRole == 3 && equals(name, end: structureEnd, "serial@7d001000")
         var active = enabled
         var memory = false
         var cpu = false
@@ -173,6 +181,9 @@ struct FirmwareTree {
         var psciCompatible = false
         var reg = 0
         var regLength = 0
+        var pl011 = false
+        var interrupts = 0
+        var interruptsLength = 0
         var childrenStarted = false
         while true {
             let token = u32(cursor, end: structureEnd)
@@ -225,6 +236,10 @@ struct FirmwareTree {
                         contains(cursor, end: end, "arm,psci-0.2")
                         || contains(cursor, end: end, "arm,psci-1.0")
                 }
+                if debugUART { pl011 = contains(cursor, end: end, "arm,pl011") }
+            } else if debugUART && equals(key, end: stringsEnd, "interrupts") {
+                interrupts = cursor
+                interruptsLength = length
             } else if psci && equals(key, end: stringsEnd, "method") {
                 methodSMC = equals(cursor, end: end, "smc")
             } else if cpu || parentRole == 1 {
@@ -238,6 +253,20 @@ struct FirmwareTree {
             cursor = (end + 3) & ~3
         }
         if !active { return }
+        if debugUART {
+            guard pl011, addressCells == 1, sizeCells == 1, regLength == 8,
+                u32(reg, end: reg + regLength) == 0x7d001000,
+                u32(reg + 4, end: reg + regLength) >= 0x48,
+                interruptsLength == 12, info.uartINTID == 0
+            else { firmwareFail("invalid Pi 5 debug UART description") }
+            let end = interrupts + interruptsLength
+            let spi = u32(interrupts + 4, end: end)
+            // Firmware applies bcm2712d0.dtbo on D0: SPI 120 instead of 121.
+            guard u32(interrupts, end: end) == 0, spi == 120 || spi == 121,
+                u32(interrupts + 8, end: end) == 4
+            else { firmwareFail("unsupported Pi 5 debug UART interrupt") }
+            info.uartINTID = spi + 32
+        }
         if psci { info.psciSMC = methodSMC && psciCompatible }
         if parentRole == 1 && cpu {
             guard regLength == addressCells * 4 else { firmwareFail("invalid CPU reg") }
