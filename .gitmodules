@@ -13,3 +13,27 @@
 [submodule "bearssl"]
 	path = bearssl
 	url = https://www.bearssl.org/git/BearSSL
+[submodule "hfs"]
+	path = hfs
+	url = https://github.com/apple-oss-distributions/hfs.git
+[submodule "Libc"]
+	path = Libc
+	url = https://github.com/apple-oss-distributions/Libc.git
+[submodule "libmalloc"]
+	path = libmalloc
+	url = https://github.com/apple-oss-distributions/libmalloc.git
+[submodule "libplatform"]
+	path = libplatform
+	url = https://github.com/apple-oss-distributions/libplatform.git
+[submodule "dyld"]
+	path = dyld
+	url = https://github.com/apple-oss-distributions/dyld.git
+[submodule "Libsystem"]
+	path = Libsystem
+	url = https://github.com/apple-oss-distributions/Libsystem.git
+[submodule "libclosure"]
+	path = libclosure
+	url = https://github.com/apple-oss-distributions/libclosure.git
+[submodule "CoreOSMakefiles"]
+	path = CoreOSMakefiles
+	url = https://github.com/apple-oss-distributions/CoreOSMakefiles.git

@@ -663,7 +663,9 @@ private func writeCPUNode(
 
 private func buildAppleDeviceTree(
     at address: UInt64,
-    counterFrequency: UInt32
+    counterFrequency: UInt32,
+    rootAddress: UInt64,
+    rootSize: UInt64
 ) -> UInt64 {
     var tree = AppleDeviceTreeWriter(address: address)
 
@@ -700,8 +702,9 @@ private func buildAppleDeviceTree(
 
     // arm_vm_prot_init requires this node even when no optional TrustCache
     // range is supplied.
-    tree.node(properties: 1, children: 0)
+    tree.node(properties: 2, children: 0)
     tree.stringProperty("name", "memory-map")
+    tree.uint64PairProperty("RAMDisk", rootAddress, rootSize)
 
     tree.node(properties: 1, children: 4)
     tree.stringProperty("name", "cpus")
@@ -842,10 +845,10 @@ private func buildBootArgs(
 
 #if BCM2711_IRQ_TEST
     let commandLine: StaticString =
-        "debug=0xa serial=3 -noprogress bcm2711-irq-test=1"
+        "debug=0xa serial=3 -noprogress rd=md0 bcm2711-irq-test=1"
 #else
     let commandLine: StaticString =
-        "debug=0xa serial=3 -noprogress"
+        "debug=0xa serial=3 -noprogress rd=md0"
 #endif
 
     for index in 0..<commandLine.utf8CodeUnitCount {
@@ -893,7 +896,9 @@ public func loaderMain(
     _ qemuFDT: UnsafeRawPointer?,
     _ kernelImage: UnsafeRawPointer,
     _ kernelImageSize: UInt,
-    _ counterFrequency: UInt64
+    _ counterFrequency: UInt64,
+    _ rootImage: UnsafeRawPointer,
+    _ rootImageSize: UInt
 ) {
     write("XNU loader entered at EL2.\n")
 
@@ -910,15 +915,32 @@ public func loaderMain(
 
     write("Loading XNU Mach-O segments.\n")
 
+    let rootSize = UInt64(rootImageSize)
+    guard rootSize > 0 && rootSize & (kernelPageSize - 1) == 0,
+        rangeFits(offset: UInt64(UInt(bitPattern: rootImage)),
+            length: rootSize, total: kernelPhysicalBase)
+    else {
+        fail("root image must be page aligned and below the kernel destination")
+    }
+
     let kernel = loadKernel(
         image: kernelImage,
         imageSize: kernelImageSize
     )
 
-    let deviceTreeAddress = alignUp(
+    // Everything below topOfKernelData is excluded from the VM allocator.
+    // Copy the disk there so md0's virtual backing stays mapped and reserved.
+    let rootAddress = alignUp(
         kernel.physicalEnd,
         to: kernelPageSize
     )
+    guard rangeFits(offset: rootAddress, length: rootSize,
+        total: physicalMemorySize) else {
+        fail("root image does not fit in RAM")
+    }
+    copyBytes(from: rootImage, sourceOffset: 0,
+        to: rootAddress, count: rootSize)
+    let deviceTreeAddress = rootAddress + rootSize
 
     guard
         rangeFits(
@@ -932,7 +954,9 @@ public func loaderMain(
 
     let deviceTreeLength = buildAppleDeviceTree(
         at: deviceTreeAddress,
-        counterFrequency: UInt32(counterFrequency)
+        counterFrequency: UInt32(counterFrequency),
+        rootAddress: rootAddress,
+        rootSize: rootSize
     )
 
     guard deviceTreeLength <= appleDeviceTreeMaximumSize else {

@@ -7,6 +7,7 @@ QEMU ?= qemu-system-aarch64
 BUILD_DIR := build
 DTB := firmware/bcm2711-rpi-4-b.dtb
 KERNEL ?= ../xnu/BUILD/obj/DEVELOPMENT_ARM64_BCM2711/kernel.development.bcm2711
+ROOT_IMAGE ?= ../build/root/root.hfs
 ELF := $(BUILD_DIR)/loader.elf
 IMAGE := $(BUILD_DIR)/loader.img
 
@@ -21,7 +22,7 @@ SWIFTFLAGS := \
 	-Xfrontend -disable-stack-protector \
 	-Xfrontend -function-sections
 
-# Opt-in kernel console gate. Use make -B IRQ_TEST=1 when switching modes.
+# Opt-in kernel console gate. Flag changes invalidate Loader.o automatically.
 IRQ_TEST ?= 0
 ifeq ($(IRQ_TEST),1)
 SWIFTFLAGS += -D BCM2711_IRQ_TEST
@@ -39,14 +40,24 @@ LDFLAGS := \
 	--build-id=none \
 	-static	
 
-.PHONY: all run verify-dtb
+.PHONY: all run verify-dtb FORCE
 
 all: $(IMAGE)
 
 $(BUILD_DIR):
 	mkdir -p $(BUILD_DIR)
 
-$(BUILD_DIR)/Loader.o: Loader.swift | $(BUILD_DIR)
+$(BUILD_DIR)/flags: FORCE | $(BUILD_DIR)
+	@echo '$(SWIFTFLAGS)' > $@.tmp
+	@cmp -s $@.tmp $@ || cp $@.tmp $@
+	@rm $@.tmp
+
+$(BUILD_DIR)/blob-paths: FORCE | $(BUILD_DIR)
+	@printf '%s\n' '$(abspath $(KERNEL))' '$(abspath $(ROOT_IMAGE))' > $@.tmp
+	@cmp -s $@.tmp $@ || cp $@.tmp $@
+	@rm $@.tmp
+
+$(BUILD_DIR)/Loader.o: Loader.swift $(BUILD_DIR)/flags | $(BUILD_DIR)
 	$(SWIFTC) $< $(SWIFTFLAGS) \
 		-module-cache-path $(BUILD_DIR)/module-cache \
 		-c -o $@
@@ -55,16 +66,20 @@ $(BUILD_DIR)/start.o: start.S | $(BUILD_DIR)
 	$(CLANG) $(CLANGFLAGS) \
 		-c $< -o $@
 
-$(BUILD_DIR)/kernel_blob.o: kernel_blob.S $(KERNEL) | $(BUILD_DIR)
+$(BUILD_DIR)/kernel_blob.o: kernel_blob.S $(KERNEL) $(BUILD_DIR)/blob-paths | $(BUILD_DIR)
 	$(CLANG) $(CLANGFLAGS) \
 		-DKERNEL_PATH=\"$(abspath $(KERNEL))\" \
 		-c $< -o $@
 
-$(ELF): $(BUILD_DIR)/start.o $(BUILD_DIR)/Loader.o $(BUILD_DIR)/kernel_blob.o linker.ld
+$(BUILD_DIR)/root_blob.o: root_blob.S $(ROOT_IMAGE) $(BUILD_DIR)/blob-paths | $(BUILD_DIR)
+	$(CLANG) $(CLANGFLAGS) -DROOT_IMAGE_PATH=\"$(abspath $(ROOT_IMAGE))\" -c $< -o $@
+
+$(ELF): $(BUILD_DIR)/start.o $(BUILD_DIR)/Loader.o $(BUILD_DIR)/kernel_blob.o $(BUILD_DIR)/root_blob.o linker.ld
 	$(LLD) $(LDFLAGS) \
 		$(BUILD_DIR)/start.o \
 		$(BUILD_DIR)/Loader.o \
 		$(BUILD_DIR)/kernel_blob.o \
+		$(BUILD_DIR)/root_blob.o \
  		-o $@
 
 $(IMAGE): $(ELF)

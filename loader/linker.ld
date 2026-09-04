@@ -25,6 +25,12 @@ SECTIONS
         __kernel_image_end = .;
     }
 
+    .root_image : ALIGN(0x1000) {
+        __root_image_start = .;
+        KEEP(*(.root_image))
+        __root_image_end = .;
+    }
+
     .bss (NOLOAD) : ALIGN(16) {
         __bss_start = .;
         *(.bss .bss.*)

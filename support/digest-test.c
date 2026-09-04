@@ -2,17 +2,22 @@
 #include <stddef.h>
 #include <CommonCrypto/CommonDigest.h>
 #include <libkern/crypto/sha1.h>
+#include <libkern/crypto/md5.h>
 #include <libkern/crypto/sha2.h>
 #include <stdio.h>
 #include <string.h>
 
 typedef union {
+	MD5_CTX md5;
 	SHA1_CTX sha1;
 	SHA256_CTX sha256;
 	SHA384_CTX sha384;
 	SHA512_CTX sha512;
 } digest_context;
 
+static void init5(void *ctx) { MD5Init(ctx); }
+static void update5(void *ctx, const void *data, size_t len) { MD5Update(ctx, data, (unsigned int)len); }
+static void final5(void *out, void *ctx) { MD5Final(out, ctx); }
 static void init1(void *ctx) { SHA1Init(ctx); }
 static void update1(void *ctx, const void *data, size_t len) { SHA1Update(ctx, data, len); }
 static void final1(void *out, void *ctx) { SHA1Final(out, ctx); }
@@ -35,6 +40,7 @@ main(void)
 		void (*final)(void *, void *);
 		unsigned char *(*reference)(const void *, CC_LONG, unsigned char *);
 	} algorithms[] = {
+		{ "MD5", 16, init5, update5, final5, CC_MD5 },
 		{ "SHA-1", 20, init1, update1, final1, CC_SHA1 },
 		{ "SHA-256", 32, init256, update256, final256, CC_SHA256 },
 		{ "SHA-384", 48, init384, update384, final384, CC_SHA384 },

@@ -1,5 +1,5 @@
 # Run from the project root after XNU's exporthdrs target.
-# Source: apple-oss-distributions/libpthread, tag libpthread-539.
+# Source: apple-oss-distributions/libpthread, tag libpthread-539.100.4.
 
 PROJECT_DIR := $(abspath $(dir $(lastword $(MAKEFILE_LIST)))/..)
 PTHREAD_SRC ?= $(PROJECT_DIR)/libpthread

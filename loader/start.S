@@ -102,6 +102,9 @@ _start:
     ldr x2, =__kernel_image_end
     sub x2, x2, x1
     mrs x3, cntfrq_el0
+    ldr x4, =__root_image_start
+    ldr x5, =__root_image_end
+    sub x5, x5, x4
     bl loader_main
 
 // If loader_main returns, park the primary core as well.
