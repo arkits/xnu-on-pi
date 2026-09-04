@@ -34,7 +34,7 @@ def send(command, newline=True):
 def expect(pattern, offset=0):
     while time.monotonic() - start < args.timeout:
         output = bytes(transcript).replace(b'\r', b'')
-        if b'panic(cpu' in output or b'CONSOLE FAIL:' in output or b'RANDOM FAIL:' in output or b'EXC_GUARD AST' in output:
+        if b'panic(cpu' in output or b'CONSOLE FAIL:' in output or b'RANDOM FAIL:' in output or b'COMMANDS FAIL:' in output or b'EXC_GUARD AST' in output:
             raise RuntimeError('guest failure')
         match = re.search(pattern, output[offset:])
         if match:
@@ -101,6 +101,8 @@ try:
     if args.no_sockets:
         send('/usr/libexec/console-probe --no-sockets')
         _, pos = expect(rb'SOCKETS disabled PASS', pos)
+    send('/bin/sh /usr/libexec/shell-commands-test.sh')
+    _, pos = expect(rb'COMMANDS PASS:', pos)
     send('/usr/libexec/random-probe')
     _, pos = expect(rb'RANDOM APIs PASS', pos)
     send('/sbin/launchd --reboot')

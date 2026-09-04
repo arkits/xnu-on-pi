@@ -11,6 +11,7 @@ ROOT = Path(__file__).resolve().parents[1]
 BUILD = ROOT / 'build/console'
 SDK = Path('/Library/Developer/CommandLineTools/SDKs/MacOSX26.5.sdk')
 SH = ROOT / 'shell_cmds/sh'
+COMMANDS = json.loads((ROOT / 'support/shell-commands.json').read_text())
 
 
 def run(args, cwd=BUILD):
@@ -70,6 +71,10 @@ if args.stage == 'objects':
         'console-probe': OBJECTS['probe'],
         'random-probe': OBJECTS['rngprobe'],
     }
+    for name, spec in COMMANDS.items():
+        binaries[name] = [str(obj) for obj in compile_sources(
+            [ROOT / 'shell_cmds' / source for source in spec['sources']],
+            [], BUILD / ('cmd-' + name))]
     for name, objects in binaries.items():
         run(['xcrun', 'ld', '-r', '-arch', 'arm64', '-o', BUILD / (name + '-all.o'), *objects])
     (BUILD / 'objects.json').write_text(json.dumps({'binaries': binaries, 'components': OBJECTS}, indent=2) + '\n')
@@ -92,6 +97,12 @@ else:
         (root / directory).mkdir(parents=True, exist_ok=True)
     for name, directory in [('launchd', 'sbin'), ('sh', 'bin'), ('console-probe', 'usr/libexec'), ('random-probe', 'usr/libexec')]:
         shutil.copy2(BUILD / name, root / directory / name)
+    for name, spec in COMMANDS.items():
+        target = root / spec['install']
+        target.parent.mkdir(parents=True, exist_ok=True)
+        shutil.copy2(BUILD / name, target)
+    (root / 'bin/[').symlink_to('test')
+    shutil.copy2(ROOT / 'userspace/shell-commands-test.sh', root / 'usr/libexec/shell-commands-test.sh')
     shutil.copy2(ROOT / 'userspace/rc', root / 'etc/rc')
     (root / 'etc/master.passwd').write_text('root:*:0:0::0:0:System Administrator:/var/root:/bin/sh\n')
     (root / 'etc/master.passwd').chmod(0o600)

@@ -1,0 +1,92 @@
+{
+  "basename": {
+    "sources": [
+      "basename/basename.c"
+    ],
+    "install": "bin/basename"
+  },
+  "dirname": {
+    "sources": [
+      "dirname/dirname.c"
+    ],
+    "install": "bin/dirname"
+  },
+  "echo": {
+    "sources": [
+      "echo/echo.c"
+    ],
+    "install": "bin/echo"
+  },
+  "false": {
+    "sources": [
+      "false/false.c"
+    ],
+    "install": "bin/false"
+  },
+  "kill": {
+    "sources": [
+      "kill/kill.c"
+    ],
+    "install": "bin/kill"
+  },
+  "printenv": {
+    "sources": [
+      "printenv/printenv.c"
+    ],
+    "install": "bin/printenv"
+  },
+  "printf": {
+    "sources": [
+      "printf/printf.c"
+    ],
+    "install": "bin/printf"
+  },
+  "pwd": {
+    "sources": [
+      "pwd/pwd.c"
+    ],
+    "install": "bin/pwd"
+  },
+  "sleep": {
+    "sources": [
+      "sleep/sleep.c"
+    ],
+    "install": "bin/sleep"
+  },
+  "tee": {
+    "sources": [
+      "tee/tee.c"
+    ],
+    "install": "bin/tee"
+  },
+  "test": {
+    "sources": [
+      "test/test.c"
+    ],
+    "install": "bin/test"
+  },
+  "true": {
+    "sources": [
+      "true/true.c"
+    ],
+    "install": "bin/true"
+  },
+  "uname": {
+    "sources": [
+      "uname/uname.c"
+    ],
+    "install": "bin/uname"
+  },
+  "which": {
+    "sources": [
+      "which/which.c"
+    ],
+    "install": "bin/which"
+  },
+  "yes": {
+    "sources": [
+      "yes/yes.c"
+    ],
+    "install": "bin/yes"
+  }
+}

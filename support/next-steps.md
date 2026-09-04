@@ -12,9 +12,9 @@ and all ABI stages plus 2048 SMP cycles passing. See [entropy.md](entropy.md).
 Cold-boot/reboot repetition remains an unreported follow-up check. Preserve the
 validated entropy images and the earlier script-init recovery images.
 
-1. **Complete shell_cmds coverage.** Inventory every command in the pinned
-   source cohort and record whether it builds, is shell-builtin-only, or needs
-   missing runtime/kernel facilities. Add commands in small dependency batches;
+1. **Complete shell_cmds coverage.** The full directory/product inventory and
+   first 15 standalone commands are in [shell-commands.md](shell-commands.md).
+   Continue with the queued commands and their runtime/kernel requirements. Add commands in small dependency batches;
    prioritize file/directory operations, inspection, scripts and storage tools.
    Recompute exports from actual consumers and retain accounts/fenv as needed.
    Commands needing sockets or absent services must have explicit deferred status;
