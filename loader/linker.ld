@@ -31,7 +31,7 @@ SECTIONS
         __root_image_end = .;
     }
 
-    .bss (NOLOAD) : ALIGN(16) {
+    .bss (NOLOAD) : ALIGN(4096) {
         __bss_start = .;
         *(.bss .bss.*)
         *(COMMON)
@@ -40,7 +40,7 @@ SECTIONS
     }
 
     __stack_bottom = .;
-    . += 0x4000;
+    . += 0x10000;
     __stack_top = .;
     __loader_runtime_end = .;
 

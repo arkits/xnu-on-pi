@@ -1,103 +1,107 @@
 .section .text.boot, "ax"
-
-// Export _start so the linker can use it as the image entry point.
 .global _start
-
-// Mark _start as a function in the ELF symbol table.
 .type _start, %function
-
 _start:
-    // Read the Multiprocessor Affinity Register. Its Aff0 field identifies
-    // the individual CPU within the Cortex-A72 cluster.
+    msr daifset, #0xf
     mrs x3, mpidr_el1
-
-    // Extract Aff0 from bits [7:0].
+#if BCM2712
+    // A76 core number is Aff1. Firmware holds secondary CPUs in PSCI.
+    ubfx x3, x3, #8, #8
+    cbnz x3, .Lpark
+#else
     and x3, x3, #0xff
+    cbnz x3, .Lpi4_secondary
+#endif
+    mov x20, x0                  // Firmware FDT, preserved across EL transition.
+    mrs x21, CurrentEL
+    adr x9, .Lprimary_el1
+    b .Lto_el1
 
-    // Core 0 continues at the forward label 1. Other cores poll the standard
-    // BCM2711 spin-table slots described by the firmware device tree.
-    cbz x3, 1f
-
+#if !BCM2712
+.Lpi4_secondary:
     mov x4, #0xd8
     add x4, x4, x3, lsl #3
-
-.Lsecondary_wait:
+1:
     ldar x9, [x4]
-    cbnz x9, .Lsecondary_enter
+    cbnz x9, .Lto_el1
     wfe
-    b .Lsecondary_wait
+    b 1b
+#endif
 
-.Lsecondary_enter:
-    // The spin-table value is XNU's physical low reset-vector address.
-    // Enter it at EL1h with the same architectural controls as the boot CPU.
-    msr daifset, #0xf
+// Enter x9 at EL1h with the MMU off. This also serves QEMU's secondary CPUs.
+.Lto_el1:
     mrs x11, CurrentEL
-    cmp x11, #0x8
-    b.eq .Lsecondary_from_el2
-    cmp x11, #0x4
-    b.eq .Lsecondary_from_el1
-    b .Lsecondary_unsupported
-
-.Lsecondary_from_el2:
-    mrs x11, hcr_el2
-    orr x11, x11, #(1 << 31)
+    cmp x11, #8
+    b.eq 1f
+    cmp x11, #4
+    b.ne .Lpark
+    msr spsel, #1
+    br x9
+1:
+    mov x11, #(1 << 31)          // HCR_EL2.RW; no virtualization or SMC trap.
     msr hcr_el2, x11
-
-    mrs x11, cnthctl_el2
-    orr x11, x11, #3
+    mov x11, #3
     msr cnthctl_el2, x11
     msr cntvoff_el2, xzr
     msr cptr_el2, xzr
-
+    ldr x11, =0x30d00800         // SCTLR_EL1 RES1 bits, MMU/caches off.
+    msr sctlr_el1, x11
     mov x11, #0x3c5
     msr spsr_el2, x11
     msr elr_el2, x9
     isb
     eret
 
-.Lsecondary_from_el1:
-    br x9
-
-.Lsecondary_unsupported:
-    wfe
-    b .Lsecondary_unsupported
-
-// Primary-core initialization begins here.
-//
-// `1f` above refers to this next forward label named 1.
-1:
-    // Load the BSS address range defined by the linker script.
+.Lprimary_el1:
     ldr x1, =__bss_start
     ldr x2, =__bss_end
-
-// Clear BSS in eight-byte chunks.
-2:
-    // Stop once the current address reaches or passes __bss_end.
+1:
     cmp x1, x2
-    b.hs 3f
-
-    // Store eight zero bytes, then advance x1 by eight.
-    //
-    // The linker script aligns the BSS boundaries so this cannot clear
-    // beyond the intended region.
+    b.hs 2f
     str xzr, [x1], #8
-    b 2b
-
-// Establish the initial stack and enter Swift.
-3:
-    // Load the stack's upper address from the linker-script symbol.
+    b 1b
+2:
     ldr x1, =__stack_top
-
-    // AArch64 stacks grow downward, so execution starts at the top.
-    // The linker script keeps this address 16-byte aligned as required
-    // by the AArch64 procedure-call standard.
     mov sp, x1
+    mov x1, #(3 << 20)          // Permit Swift's FP/SIMD instructions.
+    msr cpacr_el1, x1
 
-    // Arguments to loader_main:
-    //   x0 = QEMU's Linux FDT
-    //   x1 = embedded XNU Mach-O
-    //   x2 = Mach-O byte count
-    //   x3 = architectural counter frequency
+    // One L1 table: 39-bit identity VA, 1 GiB blocks. First 8 GiB is
+    // Normal RAM; all other blocks are Device, PXN, UXN. On Pi 4 the
+    // 3-4 GiB block contains peripherals instead of RAM.
+    ldr x1, =loader_l1
+    mov x2, #0
+3:
+    lsl x3, x2, #30
+    ldr x4, =0x0060000000000405 // Device-nGnRE, AF, PXN, UXN, block.
+    cmp x2, #8
+    b.hs 4f
+#if !BCM2712
+    cmp x2, #3
+    b.eq 4f
+#endif
+    ldr x4, =0x0040000000000701 // Normal WB, inner shareable, AF, UXN.
+4:
+    orr x3, x3, x4
+    str x3, [x1, x2, lsl #3]
+    add x2, x2, #1
+    cmp x2, #512
+    b.lo 3b
+    dsb sy
+    msr ttbr0_el1, x1
+    msr ttbr1_el1, xzr
+    ldr x1, =0x0000000200993519 // IPS=40, EPD1, T0SZ=T1SZ=25, 4K, WB, IS.
+    msr tcr_el1, x1
+    mov x1, #0x04ff             // Attr0 Normal WB, Attr1 Device-nGnRE.
+    msr mair_el1, x1
+    tlbi vmalle1
+    dsb sy
+    isb
+    ldr x1, =0x30d01805         // RES1 + I + C + M; alignment checks off.
+    msr sctlr_el1, x1
+    isb
+
+    mov x0, x20
     ldr x1, =__kernel_image_start
     ldr x2, =__kernel_image_end
     sub x2, x2, x1
@@ -105,81 +109,57 @@ _start:
     ldr x4, =__root_image_start
     ldr x5, =__root_image_end
     sub x5, x5, x4
+    lsr x6, x21, #2             // Actual firmware entry EL, for diagnostics.
     bl loader_main
-
-// If loader_main returns, park the primary core as well.
-4:
+.Lpark:
     wfe
-    b 4b
-
-// Record the size of _start in the ELF symbol table.
+    b .Lpark
 .size _start, . - _start
 
-// Enter XNU with:
-//   x0 = physical entry address
-//   x1 = physical boot_args address
+// x0 = XNU entry, x1 = boot_args, x2 = end of modified physical memory.
 .global enter_xnu
 .type enter_xnu, %function
-
 enter_xnu:
+    msr daifset, #0xf
     mov x9, x0
     mov x10, x1
-
-    // XNU starts with all asynchronous exceptions masked.
-    msr daifset, #0xf
-
-    // Make the copied instructions visible before branching to them.
+    // Clean copied code, data, page tables and boot metadata to PoC before
+    // disabling our identity map. CTR_EL0 supplies the cache line size.
+    mrs x3, ctr_el0
+    ubfx x3, x3, #16, #4
+    mov x4, #4
+    lsl x4, x4, x3
+    ldr x3, =_start
+1:
+    dc civac, x3
+    add x3, x3, x4
+    cmp x3, x2
+    b.lo 1b
     dsb sy
+    mrs x3, sctlr_el1
+    bic x3, x3, #1
+    bic x3, x3, #4
+    bic x3, x3, #0x1000
+    msr sctlr_el1, x3
+    isb
     ic iallu
+    tlbi vmalle1
     dsb sy
     isb
-
-    mrs x11, CurrentEL
-    cmp x11, #0x8
-    b.eq 5f
-
-    // This path permits reuse under firmware that already entered EL1.
-    cmp x11, #0x4
-    b.eq 6f
-    b 7f
-
-// QEMU raspi4b enters the loader at EL2h.
-5:
-    // Run EL1 as AArch64.
-    mrs x11, hcr_el2
-    orr x11, x11, #(1 << 31)
-    msr hcr_el2, x11
-
-    // Permit EL1 access to the physical counter and timer.
-    mrs x11, cnthctl_el2
-    orr x11, x11, #3
-    msr cnthctl_el2, x11
-    msr cntvoff_el2, xzr
-
-    // Do not trap floating-point/SIMD access from EL1.
-    msr cptr_el2, xzr
-
-    // Give EL1h a valid temporary stack. XNU will replace it later.
-    mov x11, sp
-    msr sp_el1, x11
-
-    // EL1h with D, A, I, and F masked.
-    mov x11, #0x3c5
-    msr spsr_el2, x11
-    msr elr_el2, x9
-
-    mov x0, x10
-    isb
-    eret
-
-// Already executing at EL1.
-6:
     mov x0, x10
     br x9
-
-// Unsupported exception level.
-7:
-    wfe
-    b 7b
-
 .size enter_xnu, . - enter_xnu
+
+.global psci_version
+.type psci_version, %function
+psci_version:
+    mov x0, #0
+    movk x0, #0x8400, lsl #16
+    smc #0
+    ret
+.size psci_version, . - psci_version
+
+.section .bss.boot_tables, "aw", %nobits
+.balign 4096
+loader_l1:
+    .skip 4096

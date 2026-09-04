@@ -4,16 +4,35 @@ LLD ?= ld.lld
 OBJCOPY ?= llvm-objcopy
 QEMU ?= qemu-system-aarch64
 
-BUILD_DIR := build
-DTB := firmware/bcm2711-rpi-4-b.dtb
-KERNEL ?= ../xnu/BUILD/obj/DEVELOPMENT_ARM64_BCM2711/kernel.development.bcm2711
+# The historical Pi 4 output path remains compatible with support/*-test.py.
+BOARD ?= bcm2711
+ifeq ($(BOARD),bcm2711)
+CPU := cortex-a72
+DIAGNOSTIC ?= 0
+DTB ?= firmware/bcm2711-rpi-4-b.dtb
+ifeq ($(DIAGNOSTIC),0)
+BUILD_DIR ?= build
+endif
+else ifeq ($(BOARD),bcm2712)
+CPU := cortex-a76
+DIAGNOSTIC ?= 1
+DTB ?= firmware/bcm2712-rpi-5-b.dtb
+else
+$(error BOARD must be bcm2711 or bcm2712)
+endif
+ifeq ($(filter $(DIAGNOSTIC),0 1),)
+$(error DIAGNOSTIC must be 0 or 1)
+endif
+BUILD_DIR ?= build/$(BOARD)/$(if $(filter 1,$(DIAGNOSTIC)),diagnostic,xnu)
+BOARD_UPPER := $(shell echo $(BOARD) | tr a-z A-Z)
+KERNEL ?= ../xnu/BUILD/obj/DEVELOPMENT_ARM64_$(BOARD_UPPER)/kernel.development.$(BOARD)
 ROOT_IMAGE ?= ../build/root/root.hfs
 ELF := $(BUILD_DIR)/loader.elf
 IMAGE := $(BUILD_DIR)/loader.img
 
 SWIFTFLAGS := \
 	-target aarch64-none-none-elf \
-	-target-cpu cortex-a72 \
+	-target-cpu $(CPU) \
 	-enable-experimental-feature Embedded \
 	-no-allocations \
 	-whole-module-optimization \
@@ -22,17 +41,26 @@ SWIFTFLAGS := \
 	-Xfrontend -disable-stack-protector \
 	-Xfrontend -function-sections
 
+SWIFTFLAGS += -D $(BOARD_UPPER)
+ifeq ($(DIAGNOSTIC),1)
+SWIFTFLAGS += -D LOADER_DIAGNOSTIC
+endif
+
 # Opt-in kernel console gate. Flag changes invalidate Loader.o automatically.
 IRQ_TEST ?= 0
 ifeq ($(IRQ_TEST),1)
+ifneq ($(BOARD),bcm2711)
+$(error IRQ_TEST is currently only supported on bcm2711)
+endif
 SWIFTFLAGS += -D BCM2711_IRQ_TEST
 endif
 
 CLANGFLAGS := \
 	--target=aarch64-none-elf \
-	-mcpu=cortex-a72 \
+	-mcpu=$(CPU) \
 	-ffreestanding \
-	-fno-stack-protector
+	-fno-stack-protector \
+	-D$(BOARD_UPPER)=1
 
 LDFLAGS := \
 	-T linker.ld \
@@ -40,7 +68,12 @@ LDFLAGS := \
 	--build-id=none \
 	-static	
 
-.PHONY: all run verify-dtb FORCE
+PAYLOAD_OBJECTS :=
+ifeq ($(DIAGNOSTIC),0)
+PAYLOAD_OBJECTS += $(BUILD_DIR)/kernel_blob.o $(BUILD_DIR)/root_blob.o
+endif
+
+.PHONY: all run verify-dtb sdcard FORCE
 
 all: $(IMAGE)
 
@@ -48,7 +81,7 @@ $(BUILD_DIR):
 	mkdir -p $(BUILD_DIR)
 
 $(BUILD_DIR)/flags: FORCE | $(BUILD_DIR)
-	@echo '$(SWIFTFLAGS)' > $@.tmp
+	@printf '%s\n' '$(SWIFTFLAGS)' '$(CLANGFLAGS)' '$(LDFLAGS)' '$(SWIFTC)' '$(CLANG)' > $@.tmp
 	@cmp -s $@.tmp $@ || cp $@.tmp $@
 	@rm $@.tmp
 
@@ -57,29 +90,28 @@ $(BUILD_DIR)/blob-paths: FORCE | $(BUILD_DIR)
 	@cmp -s $@.tmp $@ || cp $@.tmp $@
 	@rm $@.tmp
 
-$(BUILD_DIR)/Loader.o: Loader.swift $(BUILD_DIR)/flags | $(BUILD_DIR)
-	$(SWIFTC) $< $(SWIFTFLAGS) \
+$(BUILD_DIR)/Loader.o: Loader.swift Firmware.swift $(BUILD_DIR)/flags | $(BUILD_DIR)
+	$(SWIFTC) Loader.swift Firmware.swift $(SWIFTFLAGS) \
 		-module-cache-path $(BUILD_DIR)/module-cache \
 		-c -o $@
 
-$(BUILD_DIR)/start.o: start.S | $(BUILD_DIR)
+$(BUILD_DIR)/start.o: start.S $(BUILD_DIR)/flags | $(BUILD_DIR)
 	$(CLANG) $(CLANGFLAGS) \
 		-c $< -o $@
 
-$(BUILD_DIR)/kernel_blob.o: kernel_blob.S $(KERNEL) $(BUILD_DIR)/blob-paths | $(BUILD_DIR)
+$(BUILD_DIR)/kernel_blob.o: kernel_blob.S $(KERNEL) $(BUILD_DIR)/blob-paths $(BUILD_DIR)/flags | $(BUILD_DIR)
 	$(CLANG) $(CLANGFLAGS) \
 		-DKERNEL_PATH=\"$(abspath $(KERNEL))\" \
 		-c $< -o $@
 
-$(BUILD_DIR)/root_blob.o: root_blob.S $(ROOT_IMAGE) $(BUILD_DIR)/blob-paths | $(BUILD_DIR)
+$(BUILD_DIR)/root_blob.o: root_blob.S $(ROOT_IMAGE) $(BUILD_DIR)/blob-paths $(BUILD_DIR)/flags | $(BUILD_DIR)
 	$(CLANG) $(CLANGFLAGS) -DROOT_IMAGE_PATH=\"$(abspath $(ROOT_IMAGE))\" -c $< -o $@
 
-$(ELF): $(BUILD_DIR)/start.o $(BUILD_DIR)/Loader.o $(BUILD_DIR)/kernel_blob.o $(BUILD_DIR)/root_blob.o linker.ld
+$(ELF): $(BUILD_DIR)/start.o $(BUILD_DIR)/Loader.o $(PAYLOAD_OBJECTS) linker.ld $(BUILD_DIR)/flags
 	$(LLD) $(LDFLAGS) \
 		$(BUILD_DIR)/start.o \
 		$(BUILD_DIR)/Loader.o \
-		$(BUILD_DIR)/kernel_blob.o \
-		$(BUILD_DIR)/root_blob.o \
+		$(PAYLOAD_OBJECTS) \
  		-o $@
 
 $(IMAGE): $(ELF)
@@ -89,6 +121,7 @@ verify-dtb: $(DTB)
 	@echo "75761b73c284e26623e4d1624bff13e67bce2ae620880efd81d6571a3739fcfb  $(DTB)" \
 		| shasum -a 256 -c -
 
+ifeq ($(BOARD),bcm2711)
 run: $(IMAGE) verify-dtb
 	$(QEMU) \
 		-M raspi4b \
@@ -97,3 +130,16 @@ run: $(IMAGE) verify-dtb
 		-display none \
 		-serial stdio \
 		-monitor none
+
+else
+run:
+	$(error QEMU raspi4b cannot emulate BCM2712; use the sdcard target)
+endif
+
+ifeq ($(BOARD),bcm2712)
+sdcard: $(IMAGE) $(DTB)
+	python3 sdimage.py --loader $(IMAGE) --dtb $(DTB) --output $(BUILD_DIR)/sdcard.img
+else
+sdcard:
+	$(error sdcard currently targets real Pi 5 hardware only)
+endif

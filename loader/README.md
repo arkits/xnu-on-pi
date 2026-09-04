@@ -1,0 +1,188 @@
+# Raspberry Pi loader
+
+`BOARD=bcm2711` boots the existing XNU kernel and HFS RAM root on QEMU's
+`raspi4b`. `BOARD=bcm2712` defaults to a standalone Pi 5 loader diagnostic:
+firmware handoff, UART10 output/input, FDT parsing, and PSCI version query.
+The BCM2712 XNU configuration is still a scaffold; the Pi 5 image does not
+currently boot XNU or the shell. No SD, RP1, USB, or display driver is required
+for this diagnostic.
+
+## Build the Pi 5 SD image
+
+Run from the project root. The tools are the existing Embedded Swift toolchain,
+`clang`, `ld.lld`, `llvm-objcopy`, Python 3, and `curl`. The loader was checked with
+Swift development snapshot 2026-08-30. The image builder has no third-party
+Python dependencies and does not mount images or access raw disks.
+
+```sh
+cd /Users/tansanrao/work/xnu-on-pi
+mkdir -p loader/build/firmware
+curl -fL --retry 3 \
+  https://raw.githubusercontent.com/raspberrypi/firmware/master/boot/bcm2712-rpi-5-b.dtb \
+  -o loader/build/firmware/bcm2712-rpi-5-b.dtb
+
+make -C loader BOARD=bcm2712 DIAGNOSTIC=1 \
+  DTB=build/firmware/bcm2712-rpi-5-b.dtb sdcard
+```
+
+If the Embedded Swift compiler is not the default, append:
+
+```sh
+SWIFTC=/Users/tansanrao/Library/Developer/Toolchains/swift-DEVELOPMENT-SNAPSHOT-2026-08-30-a.xctoolchain/usr/bin/swiftc
+```
+
+The output is `loader/build/bcm2712/diagnostic/sdcard.img`, a 129 MiB disk
+image with an MBR and one 128 MiB FAT32 partition. Rebuilding replaces this
+regular image file atomically. The build prints the DTB's SHA256 for your log.
+You can also supply a `bcm2712-rpi-5-b.dtb` from a working Pi 5 OS installation.
+The official DTB tested during development had SHA256
+`399caff4dcf03c55e20b6a4a7907dd8bd1c0cc42a9fc79e0b3b2ad4f7511585a`.
+The download tracks upstream master, so a later download may differ.
+
+The FAT partition contains `loader.img`, `pi5.dtb` (the supplied DTB), and this
+`config.txt`:
+
+```ini
+[pi5]
+kernel=loader.img
+kernel_address=0x80000
+device_tree=pi5.dtb
+device_tree_address=0x10000000
+enable_uart=1
+uart_2ndstage=1
+auto_initramfs=0
+camera_auto_detect=0
+display_auto_detect=0
+```
+
+The DTB is placed at 256 MiB so firmware cannot put it in the loader's BSS,
+stack, or embedded payload area below 32 MiB. Pi 5's normal EEPROM bootloader
+supplies its firmware/PSCI stage; no custom `armstub` is supplied. The card
+needs an existing working Pi 5 EEPROM boot configuration that includes SD boot.
+
+## Flash with dd
+
+This overwrites the selected card's partition table and data. Identify the
+whole removable card by its size/model before substituting the device name.
+No flash command is part of `make`.
+
+On macOS:
+
+```sh
+diskutil list external physical
+# Substitute the card's disk number in all three commands below.
+diskutil unmountDisk /dev/diskN
+sudo dd if=loader/build/bcm2712/diagnostic/sdcard.img of=/dev/rdiskN bs=4m
+sync
+diskutil eject /dev/diskN
+```
+
+Press Ctrl-T during macOS `dd` to request progress. Use a whole-disk name such
+as `disk4`; the `s1` suffix identifies a partition and is unsuitable here.
+
+On Linux:
+
+```sh
+lsblk -o NAME,SIZE,MODEL,TRAN,TYPE,MOUNTPOINTS
+# Unmount every mounted partition listed for the selected card first.
+# Example for a card with two mounted partitions:
+sudo umount /dev/sdX1 /dev/sdX2
+sudo dd if=loader/build/bcm2712/diagnostic/sdcard.img of=/dev/sdX bs=4M status=progress conv=fsync
+sync
+```
+
+For an internal Linux SD reader the whole-card name may be `/dev/mmcblkN`
+and its partitions `/dev/mmcblkNp1`, etc. Choose the names shown by `lsblk`.
+The rest of a larger SD card remains unallocated by this image.
+
+## Test the Pi 5
+
+1. With the Pi powered off, connect a Raspberry Pi Debug Probe or a 3.3 V USB
+   UART adapter to the dedicated three-pin debug UART connector. Connect
+   adapter RX to Pi TX, adapter TX to Pi RX, and common ground. Leave adapter
+   power disconnected and power the Pi normally through USB-C.
+2. Open the adapter's serial port at **115200 baud, 8 data bits, no parity,
+   one stop bit, no hardware/software flow control**. On macOS, find it with
+   `ls /dev/cu.usb*`; for example, `screen /dev/cu.usbmodemXXXX 115200`.
+3. Insert the flashed card and power on. Keep the serial transcript starting
+   before power-on so it includes firmware messages.
+4. Expect `BCM2712 Pi 5 loader`, the actual firmware entry EL, FDT address,
+   RAM/reservation ranges, usable XNU range, PSCI version, counter frequency,
+   then:
+
+   ```text
+   LOADER TEST PASS: firmware parsed; UART echo ready. XNU not started.
+   ```
+
+5. Type a short line. It should echo once; Enter produces a newline. Disable
+   terminal local echo if characters appear twice. Exit `screen` with Ctrl-A,
+   then backslash, and confirm.
+
+The RAM figure comes from the firmware-updated DTB. It should reflect the
+8 GiB board's advertised RAM, which may exclude firmware carve-outs. This
+is a map/console test, not a destructive RAM test. The usable XNU range is
+conservatively clipped at the first RAM-bank boundary or static reservation
+above 32 MiB. Full use of discontiguous RAM is future kernel work.
+
+If only firmware output appears, retain the loaded filename/address and last
+firmware message. If a `loader:` error appears, retain it and the preceding
+memory map. If there is no serial output at all, first verify the cable/port,
+SD boot with a known-working Pi OS card, and the existing EEPROM UART setting.
+The diagnostic has no HDMI output. Send the complete transcript for the next
+bring-up step.
+
+## Pi 4 QEMU regression
+
+Using the already-built kernel and console root:
+
+```sh
+make -C loader BOARD=bcm2711 ROOT_IMAGE=../build/root/console.hfs run
+```
+
+The existing default output remains `loader/build/loader.img`, so the existing
+console gate also works:
+
+```sh
+make -C loader BOARD=bcm2711 ROOT_IMAGE=../build/root/console.hfs all
+python3 support/launchd-test.py
+```
+
+If the kernel/root need rebuilding, use the existing project build flow:
+
+```sh
+make -f support/launchd.mk all
+make -f support/launchd.mk root
+```
+
+The loader now derives usable memory from QEMU's supplied FDT too. With the
+current bundled DTB/QEMU, that reports 960 MiB rather than the previous
+hardcoded 2 GiB. Four-core startup and the console shell were verified with
+that range. `DIAGNOSTIC=1` also works on QEMU and outputs to
+`loader/build/bcm2711/diagnostic/`.
+
+## Checks and future kernel handoff
+
+```sh
+python3 loader/test-loader.py \
+  --dtb loader/build/firmware/bcm2712-rpi-5-b.dtb
+```
+
+The tests compile the production FDT reader on the host, exercise 8 GiB,
+discontiguous/high memory, reservations, and malformed inputs, then verify
+MBR/FAT file chains and image contents. All test outputs use temporary files.
+Physical Pi 5 boot has not yet been verified.
+
+`DIAGNOSTIC=0 BOARD=bcm2712` enables the loader's future XNU handoff path and
+selects the BCM2712 kernel filename. That build requires an actual ported
+BCM2712 kernel; do not substitute a BCM2711 kernel. The loader emits BCM2712
+CPU/PL011/GIC and PSCI metadata. XNU still needs matching platform drivers,
+PSCI CPU startup, GIC non-secure initialization, architecture configuration,
+and ARM source selection. Pi 5 secondaries remain in firmware until that
+kernel code starts them.
+
+## References
+
+- [Raspberry Pi firmware configuration](https://www.raspberrypi.com/documentation/computers/config_txt.html)
+- [Pi 5 firmware handoff and PSCI](https://trustedfirmware-a.readthedocs.io/en/latest/plat/rpi5.html)
+- [BCM2712 hardware device tree](https://github.com/raspberrypi/linux/blob/rpi-6.18.y/arch/arm64/boot/dts/broadcom/bcm2712.dtsi)
+- [Flattened device tree format](https://devicetree-specification.readthedocs.io/en/stable/flattened-format.html)

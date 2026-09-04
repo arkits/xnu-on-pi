@@ -1,16 +1,22 @@
 import _Volatile
 
-// BCM2711 PL011 UART0 data register.
-//
-// Writing a byte to this register places it in the UART transmit FIFO.
-private let uartData =
-    VolatileMappedRegister<UInt32>(unsafeBitPattern: 0xfe20_1000)
-
-// BCM2711 PL011 UART0 flag register.
-//
-// This exposes UART state such as whether the transmit FIFO is full.
-private let uartFlags =
-    VolatileMappedRegister<UInt32>(unsafeBitPattern: 0xfe20_1018)
+#if BCM2712
+private let pi5 = true
+private let uartBase: UInt = 0x10_7d00_1000
+private let socBase: UInt64 = 0x10_0000_0000
+private let uartOffset: UInt64 = 0x7d00_1000
+private let gicDistributorOffset: UInt64 = 0x7fff_9000
+private let gicCPUOffset: UInt64 = 0x7fff_a000
+#else
+private let pi5 = false
+private let uartBase: UInt = 0xfe20_1000
+private let socBase: UInt64 = 0xfe00_0000
+private let uartOffset: UInt64 = 0x0020_1000
+private let gicDistributorOffset: UInt64 = 0x0184_1000
+private let gicCPUOffset: UInt64 = 0x0184_2000
+#endif
+private let uartData = VolatileMappedRegister<UInt32>(unsafeBitPattern: uartBase)
+private let uartFlags = VolatileMappedRegister<UInt32>(unsafeBitPattern: uartBase + 0x18)
 
 // Bit 5 of the PL011 flag register is TXFF: Transmit FIFO Full.
 private let transmitFIFOFull: UInt32 = 1 << 5
@@ -41,24 +47,26 @@ private let kernelHeaderOffset: UInt64 = 0x4000
 private let kernelPhysicalAddress: UInt64 =
     kernelPhysicalBase + kernelHeaderOffset
 
-// The BCM2711 target uses the 4 KiB translation granule supported by the
-// Cortex-A72. Boot metadata must follow the same page alignment.
+// Both kernel targets use the 4 KiB translation granule.
 private let kernelPageSize: UInt64 = 0x1000
 
-// QEMU's raspi4b machine has a fixed 2 GiB RAM configuration.
-private let physicalMemorySize: UInt64 = 0x8000_0000
+// The current XNU boot ABI receives one contiguous managed range. Limit that
+// range at the first firmware reservation or RAM hole; report all RAM separately.
+nonisolated(unsafe) private var physicalMemorySize: UInt64 = 0
+nonisolated(unsafe) private var actualMemorySize: UInt64 = 0
 
 // Reserve one XNU page for the synthetic Apple device tree. boot_argsSize is
 // sizeof(boot_args) for this XNU release's arm64 ABI.
 private let appleDeviceTreeMaximumSize: UInt64 = 0x4000
 private let bootArgsSize: UInt64 = 1152
 
-// Assembly performs the final EL2-to-EL1 transition. It never returns because
+// Assembly removes the temporary identity map before entering XNU at EL1. It never returns because
 // successful execution continues at XNU's physical entry address.
 @_silgen_name("enter_xnu")
 private func enterXNU(
     _ entry: UInt,
-    _ bootArgs: UInt
+    _ bootArgs: UInt,
+    _ modifiedEnd: UInt
 ) -> Never
 
 // Write one byte to UART0.
@@ -91,7 +99,7 @@ private func write(_ string: StaticString) {
     }
 }
 
-private func fail(_ message: StaticString) -> Never {
+func firmwareFail(_ message: StaticString) -> Never {
     write("loader: ")
     write(message)
     write("\n")
@@ -240,20 +248,20 @@ private func loadKernel(
 
     // Validate the fixed Mach-O header before reading any of its fields.
     guard size >= machHeader64Size else {
-        fail("Mach-O header is truncated")
+        firmwareFail("Mach-O header is truncated")
     }
 
-    // This loader only supports the little-endian, 64-bit, arm64 build for BCM2711.
+    // This loader only supports the little-endian, 64-bit, arm64 build for these boards.
     guard loadUInt32(from: image, at: 0) == machMagic64 else {
-        fail("kernel is not a little-endian 64-bit Mach-O")
+        firmwareFail("kernel is not a little-endian 64-bit Mach-O")
     }
 
     guard loadUInt32(from: image, at: 4) == cpuTypeARM64 else {
-        fail("kernel is not arm64")
+        firmwareFail("kernel is not arm64")
     }
 
     guard loadUInt32(from: image, at: 12) == machExecute else {
-        fail("kernel is not an MH_EXECUTE image")
+        firmwareFail("kernel is not an MH_EXECUTE image")
     }
 
     let commandCount = loadUInt32(from: image, at: 16)
@@ -267,9 +275,11 @@ private func loadKernel(
             total: size
         )
     else {
-        fail("Mach-O load commands are truncated")
+        firmwareFail("Mach-O load commands are truncated")
     }
 
+    let commandsEnd = machHeader64Size + commandBytes
+    guard UInt64(commandCount) <= commandBytes / 8 else { firmwareFail("invalid load command count") }
     var imageVMBase: UInt64 = 0
     var entryVMAddress: UInt64 = 0
     var commandOffset = machHeader64Size
@@ -281,10 +291,10 @@ private func loadKernel(
             rangeFits(
                 offset: commandOffset,
                 length: 8,
-                total: size
+                total: commandsEnd
             )
         else {
-            fail("Mach-O load command header is truncated")
+            firmwareFail("Mach-O load command header is truncated")
         }
 
         let command = loadUInt32(from: image, at: commandOffset)
@@ -293,20 +303,20 @@ private func loadKernel(
         )
 
         guard
-            commandSize >= 8
+            commandSize >= 8 && commandSize & 7 == 0
                 && rangeFits(
                     offset: commandOffset,
                     length: commandSize,
-                    total: size
+                    total: commandsEnd
                 )
         else {
-            fail("Mach-O load command has an invalid size")
+            firmwareFail("Mach-O load command has an invalid size")
         }
 
         if command == loadSegment64 {
             // segment_command_64 contains the VM/file ranges used during load.
             guard commandSize >= segmentCommand64Size else {
-                fail("LC_SEGMENT_64 is truncated")
+                firmwareFail("LC_SEGMENT_64 is truncated")
             }
 
             let vmAddress = loadUInt64(
@@ -326,14 +336,14 @@ private func loadKernel(
 
             if fileOffset == 0 && fileSize != 0 {
                 guard imageVMBase == 0 || imageVMBase == vmAddress else {
-                    fail("Mach-O has multiple file-offset-zero segments")
+                    firmwareFail("Mach-O has multiple file-offset-zero segments")
                 }
 
                 imageVMBase = vmAddress
             }
         } else if command == loadUnixThread {
             guard commandSize >= unixThreadMinimumSize else {
-                fail("LC_UNIXTHREAD is truncated")
+                firmwareFail("LC_UNIXTHREAD is truncated")
             }
 
             entryVMAddress = loadUInt64(
@@ -345,13 +355,15 @@ private func loadKernel(
         commandOffset += commandSize
     }
 
+    guard commandOffset == commandsEnd else { firmwareFail("load command size mismatch") }
+
     guard imageVMBase >= kernelHeaderOffset else {
-        fail("could not determine the kernel virtual base")
+        firmwareFail("could not determine the kernel virtual base")
     }
 
     // The entry point must be translatable as an offset from the image base.
     guard entryVMAddress >= imageVMBase else {
-        fail("kernel entry precedes the Mach-O header")
+        firmwareFail("kernel entry precedes the Mach-O header")
     }
 
     let sourceAddress = UInt64(UInt(bitPattern: image))
@@ -365,7 +377,7 @@ private func loadKernel(
             total: kernelPhysicalAddress
         )
     else {
-        fail("loader and embedded kernel overlap the XNU destination")
+        firmwareFail("loader and embedded kernel overlap the XNU destination")
     }
 
     var physicalEnd = kernelPhysicalAddress
@@ -401,11 +413,11 @@ private func loadKernel(
 
             if vmSize != 0 {
                 guard vmAddress >= imageVMBase else {
-                    fail("nonempty segment precedes the kernel VM base")
+                    firmwareFail("nonempty segment precedes the kernel VM base")
                 }
 
                 guard fileSize <= vmSize else {
-                    fail("segment file size exceeds its VM size")
+                    firmwareFail("segment file size exceeds its VM size")
                 }
 
                 guard
@@ -415,14 +427,14 @@ private func loadKernel(
                         total: size
                     )
                 else {
-                    fail("segment contents are outside the Mach-O")
+                    firmwareFail("segment contents are outside the Mach-O")
                 }
 
                 let vmOffset = vmAddress - imageVMBase
 
                 guard vmOffset <= physicalMemorySize - kernelPhysicalAddress
                 else {
-                    fail("segment destination overflows RAM")
+                    firmwareFail("segment destination overflows RAM")
                 }
 
                 let destination =
@@ -435,7 +447,7 @@ private func loadKernel(
                         total: physicalMemorySize
                     )
                 else {
-                    fail("segment does not fit in RAM")
+                    firmwareFail("segment does not fit in RAM")
                 }
 
                 copyBytes(
@@ -465,7 +477,7 @@ private func loadKernel(
 
     guard entryOffset < physicalMemorySize - kernelPhysicalAddress
     else {
-        fail("kernel entry does not fit in RAM")
+        firmwareFail("kernel entry does not fit in RAM")
     }
 
     return LoadedKernel(
@@ -476,7 +488,7 @@ private func loadKernel(
     )
 }
 
-// XNU does not consume the standard flattened device tree supplied by QEMU.
+// XNU does not consume the standard flattened device tree supplied by firmware.
 // It expects Apple's depth-first packed format:
 //
 //   DeviceTreeNode
@@ -535,6 +547,10 @@ private struct AppleDeviceTreeWriter {
         _ name: StaticString,
         length: UInt32
     ) {
+        guard name.utf8CodeUnitCount < 32,
+            UInt64(offset) + 36 + ((UInt64(length) + 3) & ~3) <= appleDeviceTreeMaximumSize else {
+            firmwareFail("Apple device tree property exceeds buffer")
+        }
         let headerOffset = offset
 
         // DeviceTreeNodeProperty has a fixed 32-byte, NUL-padded name field.
@@ -559,6 +575,9 @@ private struct AppleDeviceTreeWriter {
         properties: UInt32,
         children: UInt32
     ) {
+        guard UInt64(offset) + 8 <= appleDeviceTreeMaximumSize else {
+            firmwareFail("Apple device tree node exceeds buffer")
+        }
         writeUInt32(properties)
         writeUInt32(children)
     }
@@ -646,19 +665,23 @@ private func writeCPUNode(
     tree.node(properties: 15, children: 0)
     tree.stringProperty("name", name)
     tree.stringProperty("device_type", "cpu")
-    tree.stringProperty("compatible", "brcm,bcm2711-cpu")
+    tree.stringProperty("compatible", pi5 ? "brcm,bcm2712-cpu" : "brcm,bcm2711-cpu")
     tree.stringProperty("state", state)
     tree.uint32Property("reg", physicalID)
-    tree.uint64Property("cpu-release-addr", releaseAddress)
+    if pi5 {
+        tree.stringProperty("enable-method", "psci")
+    } else {
+        tree.uint64Property("cpu-release-addr", releaseAddress)
+    }
     tree.uint32Property("timebase-frequency", counterFrequency)
     tree.uint32Property("bus-frequency", 100_000_000)
     tree.uint32Property("memory-frequency", 400_000_000)
     tree.uint32Property("peripheral-frequency", 100_000_000)
     tree.uint32Property("fixed-frequency", counterFrequency)
-    tree.uint32Property("clock-frequency", 1_500_000_000)
-    tree.uint32Property("l2-cache-size", 0x10_0000)
-    tree.uint32Property("l2-cache-id", 0)
-    tree.uint32Property("cluster-core-id", physicalID)
+    tree.uint32Property("clock-frequency", pi5 ? 2_400_000_000 : 1_500_000_000)
+    tree.uint32Property("l2-cache-size", pi5 ? 0x8_0000 : 0x10_0000)
+    tree.uint32Property("l2-cache-id", pi5 ? physicalID >> 8 : 0)
+    tree.uint32Property("cluster-core-id", pi5 ? physicalID >> 8 : physicalID)
 }
 
 private func buildAppleDeviceTree(
@@ -681,7 +704,7 @@ private func buildAppleDeviceTree(
     // │   ├── interrupt-controller
     // │   └── watchdog
     // └── defaults
-    tree.node(properties: 1, children: 4)
+    tree.node(properties: 1, children: pi5 ? 5 : 4)
     tree.stringProperty("name", "device-tree")
 
     tree.node(properties: 4, children: 1)
@@ -711,23 +734,23 @@ private func buildAppleDeviceTree(
 
     writeCPUNode(&tree, name: "cpu0", state: "running", physicalID: 0,
         releaseAddress: 0xd8, counterFrequency: counterFrequency)
-    writeCPUNode(&tree, name: "cpu1", state: "halted", physicalID: 1,
+    writeCPUNode(&tree, name: "cpu1", state: "halted", physicalID: pi5 ? 1 << 8 : 1,
         releaseAddress: 0xe0, counterFrequency: counterFrequency)
-    writeCPUNode(&tree, name: "cpu2", state: "halted", physicalID: 2,
+    writeCPUNode(&tree, name: "cpu2", state: "halted", physicalID: pi5 ? 2 << 8 : 2,
         releaseAddress: 0xe8, counterFrequency: counterFrequency)
-    writeCPUNode(&tree, name: "cpu3", state: "halted", physicalID: 3,
+    writeCPUNode(&tree, name: "cpu3", state: "halted", physicalID: pi5 ? 3 << 8 : 3,
         releaseAddress: 0xf0, counterFrequency: counterFrequency)
 
-    tree.node(properties: 3, children: 3)
+    tree.node(properties: 3, children: pi5 ? 2 : 3)
     tree.stringProperty("name", "arm-io")
     tree.stringProperty("device_type", "soc")
 
     // pe_arm_get_soc_base_phys() reads the second 64-bit ranges element as the
-    // BCM2711 peripheral base.
+    // physical peripheral base.
     tree.uint64PairProperty(
         "ranges",
         0,
-        0xfe000000
+        socBase
     )
 
     tree.node(properties: 6, children: 0)
@@ -739,7 +762,7 @@ private func buildAppleDeviceTree(
     tree.uint32QuadProperty("interrupts", 153, 1, 0xa0, 0)
     tree.uint64PairProperty(
         "reg",
-        0x00201000,
+        uartOffset,
         0x1000
     )
 
@@ -751,28 +774,32 @@ private func buildAppleDeviceTree(
     tree.stringProperty("interrupt-controller", "master")
     tree.uint64PairProperty(
         "reg",
-        0x01841000,
+        gicDistributorOffset,
         0x1000
     )
     tree.uint64PairProperty(
         "cpu-reg",
-        0x01842000,
+        gicCPUOffset,
         0x2000
     )
 
-    tree.node(properties: 3, children: 0)
-    tree.stringProperty("name", "watchdog")
-    tree.stringProperty("compatible", "brcm,bcm2711-pm")
-    tree.uint64PairProperty(
-        "reg",
-        0x00100000,
-        0x1000
-    )
+    if !pi5 {
+        tree.node(properties: 3, children: 0)
+        tree.stringProperty("name", "watchdog")
+        tree.stringProperty("compatible", "brcm,bcm2711-pm")
+        tree.uint64PairProperty("reg", 0x00100000, 0x1000)
+    }
 
     tree.node(properties: 2, children: 0)
     tree.stringProperty("name", "defaults")
     tree.uint32Property("serial-device", 1)
 
+    if pi5 {
+        tree.node(properties: 3, children: 0)
+        tree.stringProperty("name", "psci")
+        tree.stringProperty("compatible", "arm,psci-0.2")
+        tree.stringProperty("method", "smc")
+    }
     return UInt64(tree.offset)
 }
 
@@ -866,24 +893,38 @@ private func buildBootArgs(
     )
 
     args.storeBytes(
-        of: physicalMemorySize,
+        of: actualMemorySize,
         toByteOffset: 1144,
         as: UInt64.self
     )
 }
 
-// Check whether an address points to a Flattened Device Tree header.
-private func hasFDTMagic(_ address: UnsafeRawPointer?) -> Bool {
+@_silgen_name("psci_version")
+private func psciVersion() -> UInt64
 
-    guard let address else {
-        return false
+private func writeHex(_ value: UInt64) {
+    write("0x")
+    for shift in stride(from: 60, through: 0, by: -4) {
+        let digit = UInt8((value >> shift) & 15)
+        writeByte(digit < 10 ? digit + 48 : digit + 87)
     }
+}
 
-    // Interpret the beginning of the DTB as individual bytes.
-    let bytes = address.assumingMemoryBound(to: UInt8.self)
+func reportFirmwareRange(_ kind: StaticString, _ address: UInt64, _ length: UInt64) {
+    write(kind); write(" "); writeHex(address); write(" + "); writeHex(length); write("\n")
+}
 
-    // Every FDT starts with the big-endian magic value 0xd00dfeed.
-    return bytes[0] == 0xd0 && bytes[1] == 0x0d && bytes[2] == 0xfe && bytes[3] == 0xed
+private func diagnosticConsole() -> Never {
+    write("LOADER TEST PASS: firmware parsed; UART echo ready. XNU not started.\n")
+    while true {
+        if uartFlags.load() & (1 << 4) == 0 {
+            let data = uartData.load()
+            if data & 0xf00 == 0 {
+                let byte = UInt8(data & 0xff)
+                if byte == 13 { write("\n") } else { writeByte(byte) }
+            }
+        }
+    }
 }
 
 // Export this function under the unmangled C symbol "loader_main" so the
@@ -893,26 +934,52 @@ private func hasFDTMagic(_ address: UnsafeRawPointer?) -> Bool {
 // The C calling convention maps x0 to this function's first argument.
 @_cdecl("loader_main")
 public func loaderMain(
-    _ qemuFDT: UnsafeRawPointer?,
+    _ firmwareFDT: UnsafeRawPointer?,
     _ kernelImage: UnsafeRawPointer,
     _ kernelImageSize: UInt,
     _ counterFrequency: UInt64,
     _ rootImage: UnsafeRawPointer,
-    _ rootImageSize: UInt
+    _ rootImageSize: UInt,
+    _ firmwareEL: UInt64
 ) {
-    write("XNU loader entered at EL2.\n")
-
-    if hasFDTMagic(qemuFDT) {
-        write("QEMU supplied a valid Linux FDT.\n")
-    } else {
-        write("QEMU did not supply a valid Linux FDT.\n")
+    if pi5 {
+        // Keep the firmware's 115200 8N1 divisor/line setup, enable receive as
+        // well as transmit, and use polling until XNU owns the interrupts.
+        let control = VolatileMappedRegister<UInt32>(unsafeBitPattern: uartBase + 0x30)
+        VolatileMappedRegister<UInt32>(unsafeBitPattern: uartBase + 0x38).store(0)
+        VolatileMappedRegister<UInt32>(unsafeBitPattern: uartBase + 0x44).store(0x7ff)
+        control.store(control.load() | 0x301)
     }
-
+    write(pi5 ? "BCM2712 Pi 5 loader\n" : "BCM2711 QEMU Pi 4 loader\n")
+    write("Firmware entry EL: "); writeHex(firmwareEL)
+    write("; loader running at EL1 with identity MMU\n")
+    guard let firmwareFDT else { firmwareFail("firmware did not supply an FDT") }
+    let fdtAddress = UInt64(UInt(bitPattern: firmwareFDT))
+    // Our temporary map covers RAM through 8 GiB (Pi 5) / 3 GiB (Pi 4).
+    let mappedRAMEnd: UInt64 = pi5 ? 0x2_0000_0000 : 0xc000_0000
+    guard fdtAddress >= 0x80000, fdtAddress & 7 == 0,
+        fdtAddress <= mappedRAMEnd - 40 else { firmwareFail("invalid firmware FDT address") }
+    write("FDT address: "); writeHex(fdtAddress); write("\n")
+    let tree = FirmwareTree(firmwareFDT, available: Int(min(0x200000, mappedRAMEnd - fdtAddress)))
+    let firmware = tree.read(kernelBase: kernelPhysicalBase, pi5: pi5)
+    actualMemorySize = firmware.totalRAM
+    physicalMemorySize = min(firmware.usableEnd, mappedRAMEnd)
+    write("Total firmware RAM: "); writeHex(actualMemorySize); write("\n")
+    reportFirmwareRange("XNU usable", kernelPhysicalBase, physicalMemorySize - kernelPhysicalBase)
+    if pi5 {
+        let version = psciVersion()
+        guard UInt32(truncatingIfNeeded: version) != UInt32.max else { firmwareFail("PSCI_VERSION unsupported") }
+        write("PSCI version: "); writeHex(version); write("\n")
+    }
     guard counterFrequency != 0 && counterFrequency <= UInt64(UInt32.max)
     else {
-        fail("CNTFRQ_EL0 is outside the XNU device-tree range")
+        firmwareFail("CNTFRQ_EL0 is outside the XNU device-tree range")
     }
 
+    write("Counter frequency: "); writeHex(counterFrequency); write("\n")
+#if LOADER_DIAGNOSTIC
+    diagnosticConsole()
+#else
     write("Loading XNU Mach-O segments.\n")
 
     let rootSize = UInt64(rootImageSize)
@@ -920,7 +987,7 @@ public func loaderMain(
         rangeFits(offset: UInt64(UInt(bitPattern: rootImage)),
             length: rootSize, total: kernelPhysicalBase)
     else {
-        fail("root image must be page aligned and below the kernel destination")
+        firmwareFail("root image must be page aligned and below the kernel destination")
     }
 
     let kernel = loadKernel(
@@ -936,7 +1003,7 @@ public func loaderMain(
     )
     guard rangeFits(offset: rootAddress, length: rootSize,
         total: physicalMemorySize) else {
-        fail("root image does not fit in RAM")
+        firmwareFail("root image does not fit in RAM")
     }
     copyBytes(from: rootImage, sourceOffset: 0,
         to: rootAddress, count: rootSize)
@@ -949,7 +1016,7 @@ public func loaderMain(
             total: physicalMemorySize
         )
     else {
-        fail("no room for the Apple device tree")
+        firmwareFail("no room for the Apple device tree")
     }
 
     let deviceTreeLength = buildAppleDeviceTree(
@@ -960,7 +1027,7 @@ public func loaderMain(
     )
 
     guard deviceTreeLength <= appleDeviceTreeMaximumSize else {
-        fail("Apple device tree exceeded its reserved page")
+        firmwareFail("Apple device tree exceeded its reserved page")
     }
 
     let bootArgsAddress = alignUp(
@@ -974,7 +1041,7 @@ public func loaderMain(
     )
 
     guard topOfKernelData <= physicalMemorySize else {
-        fail("boot metadata does not fit in RAM")
+        firmwareFail("boot metadata does not fit in RAM")
     }
 
     buildBootArgs(
@@ -989,6 +1056,8 @@ public func loaderMain(
 
     enterXNU(
         UInt(kernel.entry),
-        UInt(bootArgsAddress)
+        UInt(bootArgsAddress),
+        UInt(topOfKernelData)
     )
+#endif
 }
