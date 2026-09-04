@@ -7,9 +7,9 @@
     movz x12, #0x1000
     movk x12, #0x7d00, lsl #16
     movk x12, #0x0010, lsl #32
-1:
+.Lpi5_uart_wait_\@:
     ldr w13, [x12, #0x18]
-    tbnz w13, #5, 1b
+    tbnz w13, #5, .Lpi5_uart_wait_\@
     mov w13, #\value
     str w13, [x12]
 .endm
