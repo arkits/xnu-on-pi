@@ -28,6 +28,23 @@ _start:
     b 1b
 #endif
 
+// PSCI CPU_ON enters a secondary at EL2 when EL2 is available. x0 carries
+// XNU's physical low-reset-vector address as the PSCI context value.
+.global psci_secondary_entry
+.type psci_secondary_entry, %function
+psci_secondary_entry:
+    msr daifset, #0xf
+    mov x9, x0
+    b .Lto_el1
+.size psci_secondary_entry, . - psci_secondary_entry
+
+.global psci_secondary_entry_address
+.type psci_secondary_entry_address, %function
+psci_secondary_entry_address:
+    adr x0, psci_secondary_entry
+    ret
+.size psci_secondary_entry_address, . - psci_secondary_entry_address
+
 // Enter x9 at EL1h with the MMU off. This also serves QEMU's secondary CPUs.
 .Lto_el1:
     mrs x11, CurrentEL

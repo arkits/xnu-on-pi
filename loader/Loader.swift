@@ -69,6 +69,9 @@ private func enterXNU(
     _ modifiedEnd: UInt
 ) -> Never
 
+@_silgen_name("psci_secondary_entry_address")
+private func psciSecondaryEntryAddress() -> UInt64
+
 // Write one byte to UART0.
 @inline(__always)
 private func writeByte(_ byte: UInt8) {
@@ -659,10 +662,10 @@ private func writeCPUNode(
     name: StaticString,
     state: StaticString,
     physicalID: UInt32,
-    releaseAddress: UInt64,
+    startupAddress: UInt64,
     counterFrequency: UInt32
 ) {
-    tree.node(properties: 15, children: 0)
+    tree.node(properties: pi5 ? 16 : 15, children: 0)
     tree.stringProperty("name", name)
     tree.stringProperty("device_type", "cpu")
     tree.stringProperty("compatible", pi5 ? "brcm,bcm2712-cpu" : "brcm,bcm2711-cpu")
@@ -670,8 +673,9 @@ private func writeCPUNode(
     tree.uint32Property("reg", physicalID)
     if pi5 {
         tree.stringProperty("enable-method", "psci")
+        tree.uint64Property("psci-entry-addr", startupAddress)
     } else {
-        tree.uint64Property("cpu-release-addr", releaseAddress)
+        tree.uint64Property("cpu-release-addr", startupAddress)
     }
     tree.uint32Property("timebase-frequency", counterFrequency)
     tree.uint32Property("bus-frequency", 100_000_000)
@@ -691,6 +695,7 @@ private func buildAppleDeviceTree(
     rootSize: UInt64
 ) -> UInt64 {
     var tree = AppleDeviceTreeWriter(address: address)
+    let secondaryEntryAddress = psciSecondaryEntryAddress()
 
     // device-tree
     // ├── chosen
@@ -733,13 +738,17 @@ private func buildAppleDeviceTree(
     tree.stringProperty("name", "cpus")
 
     writeCPUNode(&tree, name: "cpu0", state: "running", physicalID: 0,
-        releaseAddress: 0xd8, counterFrequency: counterFrequency)
+        startupAddress: pi5 ? secondaryEntryAddress : 0xd8,
+        counterFrequency: counterFrequency)
     writeCPUNode(&tree, name: "cpu1", state: "halted", physicalID: pi5 ? 1 << 8 : 1,
-        releaseAddress: 0xe0, counterFrequency: counterFrequency)
+        startupAddress: pi5 ? secondaryEntryAddress : 0xe0,
+        counterFrequency: counterFrequency)
     writeCPUNode(&tree, name: "cpu2", state: "halted", physicalID: pi5 ? 2 << 8 : 2,
-        releaseAddress: 0xe8, counterFrequency: counterFrequency)
+        startupAddress: pi5 ? secondaryEntryAddress : 0xe8,
+        counterFrequency: counterFrequency)
     writeCPUNode(&tree, name: "cpu3", state: "halted", physicalID: pi5 ? 3 << 8 : 3,
-        releaseAddress: 0xf0, counterFrequency: counterFrequency)
+        startupAddress: pi5 ? secondaryEntryAddress : 0xf0,
+        counterFrequency: counterFrequency)
 
     tree.node(properties: 3, children: pi5 ? 2 : 3)
     tree.stringProperty("name", "arm-io")
