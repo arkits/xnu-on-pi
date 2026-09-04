@@ -3,9 +3,9 @@
 include $(dir $(lastword $(MAKEFILE_LIST)))runtime-version.mk
 CONSOLE := $(PROJECT_DIR)/build/console
 CONSOLE_TREE := $(PROJECT_DIR)/build/root/console-tree
-CONSUMERS := launchd sh console-probe
+CONSUMERS := launchd sh console-probe random-probe
 CONSOLE_AUDIT := --root $(CONSOLE_TREE) --executable /sbin/launchd \
-    --executable /bin/sh --executable /usr/libexec/console-probe \
+    --executable /bin/sh --executable /usr/libexec/console-probe --executable /usr/libexec/random-probe \
     --report $(PROJECT_DIR)/build/console-runtime-audit.json
 .PHONY: all userland root gate audit
 
@@ -29,7 +29,7 @@ audit:
 	python3 $(PROJECT_DIR)/support/audit-runtime.py $(CONSOLE_AUDIT)
 	python3 $(PROJECT_DIR)/support/audit-user-instructions.py \
 	    $(CONSOLE_TREE)/sbin/launchd $(CONSOLE_TREE)/bin/sh \
-	    $(CONSOLE_TREE)/usr/libexec/console-probe $(CONSOLE_TREE)/usr/lib/dyld \
+	    $(CONSOLE_TREE)/usr/libexec/console-probe $(CONSOLE_TREE)/usr/libexec/random-probe $(CONSOLE_TREE)/usr/lib/dyld \
 	    $(CONSOLE_TREE)/usr/lib/libSystem.B.dylib $(CONSOLE_TREE)/usr/lib/system/*.dylib
 
 root: userland
@@ -37,5 +37,5 @@ root: userland
 	    --output $(PROJECT_DIR)/build/root/console.hfs --size 8m
 
 gate: root
-	$(MAKE) -C $(PROJECT_DIR)/loader ROOT_IMAGE=../build/root/console.hfs all
+	$(MAKE) -C $(PROJECT_DIR)/loader TEST_ENTROPY=1 ROOT_IMAGE=../build/root/console.hfs all
 	python3 $(PROJECT_DIR)/support/console-test.py --no-sockets

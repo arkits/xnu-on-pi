@@ -74,7 +74,7 @@ per CPU in the bound phase. Runtime closure/instruction audits, digest/PRNG
 tests and loader image checks pass. Logs and image hashes are recorded in
 `build/script-init-manifest.json` and the journal. The user tested the console
 image on Pi 5 and reported that everything seems okay. This is console hardware
-confirmation; the separate no-network ABI image still awaits hardware testing:
+confirmation; the separate no-network ABI image also passed on Pi 5:
 
 - Console: `loader/build/bcm2712/script-init/sdcard.img`
 - ABI: `loader/build/bcm2712/script-init-abi/sdcard.img`

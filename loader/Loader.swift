@@ -1,5 +1,8 @@
 import _Volatile
 
+@_silgen_name("loader_random_seed")
+private func loaderRandomSeed(_ address: UInt64, _ destination: UnsafeMutableRawPointer) -> Int32
+
 #if BCM2712
 private let pi5 = true
 private let uartBase: UInt = 0x10_7d00_1000
@@ -648,17 +651,19 @@ private struct AppleDeviceTreeWriter {
         writeUInt64(second)
     }
 
-    mutating func repeatedByteProperty(
-        _ name: StaticString,
-        byte: UInt8,
-        count: Int
-    ) {
-        propertyHeader(name, length: UInt32(count))
-
-        for _ in 0..<count {
-            writeByte(byte)
+    mutating func randomSeedProperty() {
+        propertyHeader("random-seed", length: 256)
+#if TEST_ENTROPY
+        for _ in 0..<256 { writeByte(0xa5) }
+        write("ENTROPY TEST ONLY: deterministic QEMU seed\n")
+#else
+        let rngAddress: UInt64 = pi5 ? 0x10_7d20_8000 : 0xfe10_4000
+        guard loaderRandomSeed(rngAddress, base.advanced(by: offset)) == 1 else {
+            firmwareFail("RNG200 seed failed: timeout or unhealthy source")
         }
-
+        offset += 256
+        write("ENTROPY seed PASS: RNG200, 256 bytes; values withheld\n")
+#endif
         padPropertyValue()
     }
 }
@@ -719,7 +724,7 @@ private func buildAppleDeviceTree(
     tree.node(properties: 1, children: pi5 ? 6 : 5)
     tree.stringProperty("name", "device-tree")
 
-    tree.node(properties: 5, children: 1)
+    tree.node(properties: 6, children: 1)
     tree.stringProperty("name", "chosen")
     tree.uint32Property("embedded-panic-log-size", 0x80000)
     tree.uint64Property("dram-base", loaderPhysicalBase)
@@ -728,13 +733,12 @@ private func buildAppleDeviceTree(
         physicalMemorySize - loaderPhysicalBase
     )
 
-    // Bring-up-only deterministic seed. XNU requires 256 bytes before
-    // early_random() can initialize.
-    tree.repeatedByteProperty(
-        "random-seed",
-        byte: 0xa5,
-        count: 256
-    )
+    tree.randomSeedProperty()
+#if TEST_ENTROPY
+    tree.stringProperty("entropy-source", "test-only")
+#else
+    tree.stringProperty("entropy-source", "rng200")
+#endif
 
     // arm_vm_prot_init requires this node even when no optional TrustCache
     // range is supplied.

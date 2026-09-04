@@ -2,28 +2,17 @@
 
 The baseline is script-driven PID 1 at `/sbin/launchd`, `/etc/rc` policy, and
 networking/sockets disabled on both boards. The user confirmed the Pi 5 console
-image works. QEMU covers normal and failed startup, orphan cleanup, shell crash
+and ABI images pass on hardware. QEMU covers normal and failed startup, orphan cleanup, shell crash
 throttling, job control, shutdown and all eight ABI stages with 2048 SMP cycles.
 Preserve that baseline and its recovery image while implementing each milestone.
 
-1. **Finish hardware regression coverage.** Flash the existing
-   `loader/build/bcm2712/script-init-abi/sdcard.img` and capture the final
-   `ABI SMP fork/exec PASS: mask=0xf cycles=2048 unbound=1024 bound=1024` marker.
-   The previously validated ABI image predates networking removal; do not count
-   that result as validation of this image. No rebuild is needed for this check.
+Hardware entropy and random APIs now also pass on Pi 5: the user reported
+hardware reseed batches advancing from 3 to 4, all random API checks passing,
+and all ABI stages plus 2048 SMP cycles passing. See [entropy.md](entropy.md).
+Cold-boot/reboot repetition remains an unreported follow-up check. Preserve the
+validated entropy images and the earlier script-init recovery images.
 
-2. **Hardware entropy and random APIs.** Start by tracing the deterministic
-   256-byte seed in `loader/Loader.swift`, XNU's entropy collection/reseed path,
-   and `xnu/osfmk/prng/bearssl_prng.c`. Verify the Pi 5 entropy source and its
-   initialization, readiness and failure behavior against hardware documentation
-   before implementation. Feed the established kernel entropy/PRNG path rather
-   than creating a separate BearSSL generator for each consumer. Audit remaining
-   deterministic fallbacks and user random APIs. Keep QEMU test entropy explicit.
-   Acceptance: hardware readiness/failure tests, seed/reseed integration, user
-   random API coverage and the existing digest/PRNG, console and ABI gates.
-   Differing output across boots alone does not establish entropy quality.
-
-3. **Complete shell_cmds coverage.** Inventory every command in the pinned
+1. **Complete shell_cmds coverage.** Inventory every command in the pinned
    source cohort and record whether it builds, is shell-builtin-only, or needs
    missing runtime/kernel facilities. Add commands in small dependency batches;
    prioritize file/directory operations, inspection, scripts and storage tools.
@@ -34,7 +23,7 @@ Preserve that baseline and its recovery image while implementing each milestone.
    control and strict source/runtime audits. The inventory must account for the
    full source set even when particular commands remain blocked.
 
-4. **SD storage and persistent HFS+.** Identify the Pi 5 controller, pin/clock/
+2. **SD storage and persistent HFS+.** Identify the Pi 5 controller, pin/clock/
    power setup, firmware handoff and I/O Kit block-device integration. Bring up
    reads first, validate geometry/partition bounds, then writes and cache flushes
    using a disposable test card. Initially mount persistent HFS+ as a secondary

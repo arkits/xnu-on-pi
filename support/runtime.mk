@@ -64,7 +64,7 @@ root: all
 	$(MAKE) -f $(PROJECT_DIR)/support/userland.mk dynamic-root
 
 gate: root
-	$(MAKE) -C $(PROJECT_DIR)/loader ABI_TEST=1 ROOT_IMAGE=$(PROJECT_DIR)/build/root/dynamic.hfs all
+	$(MAKE) -C $(PROJECT_DIR)/loader TEST_ENTROPY=1 ABI_TEST=1 ROOT_IMAGE=$(PROJECT_DIR)/build/root/dynamic.hfs all
 	python3 $(PROJECT_DIR)/support/abi-test.py --stage $(ABI_STAGE) --log $(PROJECT_DIR)/build/runtime-gate.log
 endif
 

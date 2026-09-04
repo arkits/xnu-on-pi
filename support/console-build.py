@@ -51,6 +51,7 @@ if args.stage == 'objects':
     flags = ['-Wall', '-Wextra', '-Werror']
     compile_sources([ROOT / 'userspace/init.c'], flags + ['-I' + str(ROOT / 'hfs/core')], BUILD / 'init')
     compile_sources([ROOT / 'userspace/console-probe.c'], flags, BUILD / 'probe')
+    compile_sources([ROOT / 'userspace/random-probe.c'], flags, BUILD / 'rngprobe')
     shbuild = BUILD / 'shell'
     shbuild.mkdir(exist_ok=True)
     for tool in ['mknodes', 'mksyntax']:
@@ -67,6 +68,7 @@ if args.stage == 'objects':
         'launchd': OBJECTS['init'],
         'sh': OBJECTS['shell'],
         'console-probe': OBJECTS['probe'],
+        'random-probe': OBJECTS['rngprobe'],
     }
     for name, objects in binaries.items():
         run(['xcrun', 'ld', '-r', '-arch', 'arm64', '-o', BUILD / (name + '-all.o'), *objects])
@@ -88,7 +90,7 @@ else:
     for directory in ['sbin', 'bin', 'dev', 'tmp', 'etc', 'var/tmp', 'var/run', 'var/log', 'var/root',
                       'usr/libexec']:
         (root / directory).mkdir(parents=True, exist_ok=True)
-    for name, directory in [('launchd', 'sbin'), ('sh', 'bin'), ('console-probe', 'usr/libexec')]:
+    for name, directory in [('launchd', 'sbin'), ('sh', 'bin'), ('console-probe', 'usr/libexec'), ('random-probe', 'usr/libexec')]:
         shutil.copy2(BUILD / name, root / directory / name)
     shutil.copy2(ROOT / 'userspace/rc', root / 'etc/rc')
     (root / 'etc/master.passwd').write_text('root:*:0:0::0:0:System Administrator:/var/root:/bin/sh\n')

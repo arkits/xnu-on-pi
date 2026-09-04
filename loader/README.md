@@ -181,14 +181,14 @@ For firmware overlay-loading messages, add `uart_2ndstage=1` to the card's
 Using the already-built kernel and console root:
 
 ```sh
-make -C loader BOARD=bcm2711 ROOT_IMAGE=../build/root/console.hfs run
+make -C loader BOARD=bcm2711 TEST_ENTROPY=1 ROOT_IMAGE=../build/root/console.hfs run
 ```
 
 The existing default output remains `loader/build/loader.img`, so the existing
 console gate also works:
 
 ```sh
-make -C loader BOARD=bcm2711 ROOT_IMAGE=../build/root/console.hfs all
+make -C loader BOARD=bcm2711 TEST_ENTROPY=1 ROOT_IMAGE=../build/root/console.hfs all
 python3 support/console-test.py --no-sockets
 ```
 
@@ -244,3 +244,8 @@ PID-1 wrapper, syscall/exception traces, and dyld logging overrides.
 - [Pi 5 firmware handoff and PSCI](https://trustedfirmware-a.readthedocs.io/en/latest/plat/rpi5.html)
 - [BCM2712 hardware device tree](https://github.com/raspberrypi/linux/blob/rpi-6.18.y/arch/arm64/boot/dts/broadcom/bcm2712.dtsi)
 - [Flattened device tree format](https://devicetree-specification.readthedocs.io/en/stable/flattened-format.html)
+
+Hardware loaders now require RNG200 for the initial random seed. QEMU does not
+model that device: its Pi 4 test builds must explicitly set `TEST_ENTROPY=1`,
+which prints an insecure test-seed warning. Pi 5 builds reject that option.
+See `support/entropy.md` for entropy integration and hardware test instructions.
