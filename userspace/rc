@@ -2,13 +2,16 @@
 case "$1" in
 start)
     /sbin/launchd --prepare-root || exit 1
+    /bin/chown 0:0 / /var || exit 1
+    /bin/chown -R 0:0 /bin /sbin /etc /usr /var/root || exit 1
     echo 'rc: startup complete'
     ;;
 console)
     export HOME=/var/root PATH=/bin:/sbin:/usr/bin:/usr/sbin TERM=vt100
     export PS1='darwin# '
     cd / || exit 1
-    exec /bin/sh -i
+    export SHELL=/bin/zsh
+    exec /bin/zsh -l
     ;;
 stop)
     echo 'rc: shutdown'

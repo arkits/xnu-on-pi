@@ -88,5 +88,238 @@
       "yes/yes.c"
     ],
     "install": "bin/yes"
+  },
+  "env": {
+    "project": "shell_cmds",
+    "sources": [
+      "env/env.c",
+      "env/envopts.c"
+    ],
+    "install": "bin/env"
+  },
+  "mktemp": {
+    "project": "shell_cmds",
+    "sources": [
+      "mktemp/mktemp.c"
+    ],
+    "install": "bin/mktemp"
+  },
+  "realpath": {
+    "project": "shell_cmds",
+    "sources": [
+      "realpath/realpath.c"
+    ],
+    "install": "bin/realpath"
+  },
+  "getopt": {
+    "project": "shell_cmds",
+    "sources": [
+      "getopt/getopt.c"
+    ],
+    "install": "bin/getopt"
+  },
+  "find": {
+    "project": "shell_cmds",
+    "sources": [
+      "find/find.c",
+      "find/function.c",
+      "find/ls.c",
+      "find/main.c",
+      "find/misc.c",
+      "find/operator.c",
+      "find/option.c"
+    ],
+    "install": "bin/find"
+  },
+  "xargs": {
+    "project": "shell_cmds",
+    "sources": [
+      "xargs/strnsubst.c",
+      "xargs/xargs.c"
+    ],
+    "install": "bin/xargs"
+  },
+  "ls": {
+    "project": "file_cmds",
+    "sources": [
+      "ls/cmp.c",
+      "ls/ls.c",
+      "ls/print.c",
+      "ls/util.c"
+    ],
+    "install": "bin/ls",
+    "flags": [
+      "-I{root}/Libinfo/membership.subproj",
+      "-DCOLORLS",
+      "-I{root}/libutil"
+    ]
+  },
+  "mkdir": {
+    "project": "file_cmds",
+    "sources": [
+      "mkdir/mkdir.c"
+    ],
+    "install": "bin/mkdir"
+  },
+  "rmdir": {
+    "project": "file_cmds",
+    "sources": [
+      "rmdir/rmdir.c"
+    ],
+    "install": "bin/rmdir"
+  },
+  "rm": {
+    "project": "file_cmds",
+    "sources": [
+      "rm/rm.c"
+    ],
+    "install": "bin/rm"
+  },
+  "ln": {
+    "project": "file_cmds",
+    "sources": [
+      "ln/ln.c"
+    ],
+    "install": "bin/ln"
+  },
+  "touch": {
+    "project": "file_cmds",
+    "sources": [
+      "touch/touch.c"
+    ],
+    "install": "bin/touch"
+  },
+  "cat": {
+    "project": "text_cmds",
+    "sources": [
+      "cat/cat.c"
+    ],
+    "install": "bin/cat",
+    "flags": [
+      "-DNO_UDOM_SUPPORT"
+    ]
+  },
+  "head": {
+    "project": "text_cmds",
+    "sources": [
+      "head/head.c"
+    ],
+    "install": "bin/head"
+  },
+  "tail": {
+    "project": "text_cmds",
+    "sources": [
+      "tail/forward.c",
+      "tail/misc.c",
+      "tail/read.c",
+      "tail/reverse.c",
+      "tail/tail.c"
+    ],
+    "install": "bin/tail"
+  },
+  "cut": {
+    "project": "text_cmds",
+    "sources": [
+      "cut/cut.c"
+    ],
+    "install": "bin/cut"
+  },
+  "tr": {
+    "project": "text_cmds",
+    "sources": [
+      "tr/cmap.c",
+      "tr/cset.c",
+      "tr/str.c",
+      "tr/tr.c"
+    ],
+    "install": "bin/tr"
+  },
+  "uniq": {
+    "project": "text_cmds",
+    "sources": [
+      "uniq/uniq.c"
+    ],
+    "install": "bin/uniq"
+  },
+  "sed": {
+    "project": "text_cmds",
+    "sources": [
+      "sed/compile.c",
+      "sed/main.c",
+      "sed/misc.c",
+      "sed/process.c"
+    ],
+    "install": "bin/sed"
+  },
+  "grep": {
+    "project": "text_cmds",
+    "sources": [
+      "grep/file.c",
+      "grep/grep.c",
+      "grep/queue.c",
+      "grep/util.c"
+    ],
+    "install": "bin/grep"
+  },
+  "sort": {
+    "project": "text_cmds",
+    "sources": [
+      "sort/bwstring.c",
+      "sort/coll.c",
+      "sort/file.c",
+      "sort/mem.c",
+      "sort/radixsort.c",
+      "sort/sort.c",
+      "sort/vsort.c"
+    ],
+    "install": "bin/sort",
+    "flags": [
+      "-DSORT_VERSION=\"text_cmds-199\"",
+      "-DWITHOUT_NLS",
+      "-I{root}/bearssl/inc"
+    ]
+  },
+  "cp": {
+    "project": "file_cmds",
+    "sources": [
+      "cp/cp.c",
+      "cp/utils.c"
+    ],
+    "install": "bin/cp"
+  },
+  "mv": {
+    "project": "file_cmds",
+    "sources": [
+      "mv/mv.c"
+    ],
+    "install": "bin/mv"
+  },
+  "chmod": {
+    "project": "file_cmds",
+    "sources": [
+      "chmod/chmod.c",
+      "chmod/chmod_acl.c"
+    ],
+    "install": "bin/chmod"
+  },
+  "stty": {
+    "project": "adv_cmds",
+    "sources": [
+      "stty/cchar.c",
+      "stty/gfmt.c",
+      "stty/key.c",
+      "stty/modes.c",
+      "stty/print.c",
+      "stty/stty.c",
+      "stty/util.c"
+    ],
+    "install": "bin/stty"
+  },
+  "chown": {
+    "project": "file_cmds",
+    "sources": [
+      "chown/chown.c"
+    ],
+    "install": "bin/chown"
   }
 }

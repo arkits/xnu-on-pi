@@ -2,7 +2,7 @@
 
 `userspace/init.c` is PID 1, staged at `/sbin/launchd` for XNU's existing initial
 process pathname. It runs `/bin/sh /etc/rc start` and then supervises
-`/bin/sh /etc/rc console`. The console branch execs `/bin/sh -i`, retaining a
+`/bin/sh /etc/rc console`. The console branch execs `/bin/zsh -l`, retaining a
 single direct child of PID 1. `/etc/rc` owns startup commands and environment.
 The `--prepare-root` helper only remounts the embedded HFS root on `/dev/md0`.
 It does not provide persistent-disk recovery or fsck.
@@ -34,6 +34,9 @@ The gate can also use an existing image:
 ```sh
 python3 support/console-test.py --image loader/build/loader.img
 ```
+
+The `--session` gate also checks ZLE, completion, Vim, less, terminal resizing
+and file/text workflows; see [session.md](session.md). Recovery still uses sh.
 
 The gate checks console stdio, foreground terminal, file-backed accounts, fenv,
 command substitution, orphan adoption/reaping, Ctrl-Z/bg/fg/Ctrl-C, three shell

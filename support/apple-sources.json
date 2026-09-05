@@ -68,13 +68,49 @@
       "project": "Libinfo",
       "tag": "Libinfo-600",
       "commit": "39b70c515baee5b609e7e91693edbd934b6845a1"
+    },
+    {
+      "project": "zsh",
+      "tag": "zsh-118",
+      "commit": "666e91a595af505ef61d5f9b87df7a014a4937c6"
+    },
+    {
+      "project": "ncurses",
+      "tag": "ncurses-79",
+      "commit": "1d2f7b26157890a542d967be0d1236e7a97f8f5b"
+    },
+    {
+      "project": "file_cmds",
+      "tag": "file_cmds-479",
+      "commit": "659a8a301e2acf0343f8b8673a154a2ca4d07084"
+    },
+    {
+      "project": "text_cmds",
+      "tag": "text_cmds-199",
+      "commit": "592aaf8a50aa5810ee8183df20f0ba48bb23aa7e"
+    },
+    {
+      "project": "less",
+      "tag": "less-50",
+      "commit": "7e433f3600da2e29d802e3a791a04843485fdd87"
+    },
+    {
+      "project": "vim",
+      "tag": "vim-167",
+      "commit": "d38ae1b4db1eef337df2578c5a8930f295367cf5"
+    },
+    {
+      "project": "libutil",
+      "tag": "libutil-73",
+      "commit": "0f4264d617b0a94d8905521fa444e2aa215f0a4d"
+    },
+    {
+      "project": "adv_cmds",
+      "tag": "adv_cmds-237",
+      "commit": "6bed8737a34dbb54782a18f47dccf933a9967a12"
     }
   ],
   "deferred_projects": [
-    {
-      "project": "zsh",
-      "tag": "zsh-118"
-    },
     {
       "project": "expat",
       "tag": "expat-45",
@@ -94,6 +130,11 @@
       "project": "bearssl",
       "commit": "7bea48e5e850ab4cafbe68d3765cdaba13a86d6f",
       "note": "Explicit standalone digest provider, not an Apple release component."
+    },
+    {
+      "project": "openlibm",
+      "commit": "9fbeafcd4f1b6ef6aa3946c1c8faead50f38a94d",
+      "note": "v0.8.7 portable math routines for the standalone userspace runtime."
     }
   ],
   "retired_projects": [

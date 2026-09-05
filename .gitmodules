@@ -49,3 +49,30 @@
 [submodule "Libinfo"]
 	path = Libinfo
 	url = https://github.com/apple-oss-distributions/Libinfo.git
+[submodule "zsh"]
+	path = zsh
+	url = https://github.com/apple-oss-distributions/zsh.git
+[submodule "ncurses"]
+	path = ncurses
+	url = https://github.com/apple-oss-distributions/ncurses.git
+[submodule "file_cmds"]
+	path = file_cmds
+	url = https://github.com/apple-oss-distributions/file_cmds.git
+[submodule "text_cmds"]
+	path = text_cmds
+	url = https://github.com/apple-oss-distributions/text_cmds.git
+[submodule "less"]
+	path = less
+	url = https://github.com/apple-oss-distributions/less.git
+[submodule "vim"]
+	path = vim
+	url = https://github.com/apple-oss-distributions/vim.git
+[submodule "libutil"]
+	path = libutil
+	url = https://github.com/apple-oss-distributions/libutil.git
+[submodule "openlibm"]
+	path = openlibm
+	url = https://github.com/JuliaMath/openlibm.git
+[submodule "adv_cmds"]
+	path = adv_cmds
+	url = https://github.com/apple-oss-distributions/adv_cmds.git

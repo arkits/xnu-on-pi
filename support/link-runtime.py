@@ -41,7 +41,9 @@ components = {
 if args.profile == "console":
     console_objects = json.loads((build / "console/objects.json").read_text())["components"]
     components["info"] = [str(Path(p).relative_to(build)) for p in console_objects["info"]]
-    components["c"].append("console/extra/standalone_fenv.o")
+    components["c"] += [str(Path(p).relative_to(build)) for p in console_objects["extra"]]
+    components["c"] += [str(Path(p).relative_to(build)) for p in console_objects["math"]]
+    components["terminal"] = ["session/ncurses/lib/libncursesw.a"]
 install = {name: "/usr/lib/system/libsystem_" + name + ".dylib" for name in components}
 install["dyld"] = "/usr/lib/system/libdyld.dylib"
 aliases = {name: {} for name in components}
@@ -106,8 +108,10 @@ def require(names):
     return changed
 
 require(symbols([build / "userland/abi-probe.o", build / "system-runtime/init.o"], undefined=True))
+consumer_imports = set()
 for consumer in args.consumer:
-    require(symbols([consumer], undefined=True) - symbols([consumer]))
+    consumer_imports |= symbols([consumer], undefined=True) - symbols([consumer])
+require(consumer_imports)
 for name in components:
     write_tbd(name, definitions[name])
 

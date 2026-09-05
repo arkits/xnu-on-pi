@@ -29,7 +29,8 @@ gitlinks remain the record of local port commits. No check fetches or changes
 source repositories. These local commits must be published before a remote
 clone can reproduce them from the parent gitlinks.
 
-The console profile builds shell_cmds and Libinfo; Expat and zsh remain deferred.
+The console profile builds shell_cmds, Libinfo and the [zsh session](session.md)
+components. Expat and launch services remain excluded.
 Historical launchd is retired from the active source lock.
 Userspace dispatch is
 not linked; the kernel's existing firehose archive uses libdispatch separately.

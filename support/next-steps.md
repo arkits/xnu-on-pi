@@ -12,6 +12,12 @@ and all ABI stages plus 2048 SMP cycles passing. See [entropy.md](entropy.md).
 Cold-boot/reboot repetition remains an unreported follow-up check. Preserve the
 validated entropy images and the earlier script-init recovery images.
 
+The [zsh session milestone](session.md) now implements zsh/ZLE/completion,
+Vim, less and 41 standalone utilities on a 16 MiB RAM root. The user confirmed
+both the session and ABI images pass on Pi 5. It includes the basic commands
+from batches 2 and 3 below; their
+broader edge-case matrix remains follow-up work. Persistent storage stays separate.
+
 1. **Complete shell_cmds coverage in dependency batches.** The first 15
    standalone commands passed on Pi 5 and are committed as `3ea920a`.
    The full cohort is accounted for in [shell-commands.md](shell-commands.md).
@@ -57,7 +63,7 @@ validated entropy images and the earlier script-init recovery images.
    launchd or networking to satisfy command dependencies.
 
    Track root-image space as binaries are added; measure usage before increasing
-   the current 8 MiB RAM root. Keep install paths and aliases in the build
+   the current 16 MiB RAM root. Keep install paths and aliases in the build
    manifest as the command set grows. Inventory cp/mv/rm/mkdir and other file
    utilities separately in their source package before the storage milestone.
 

@@ -128,6 +128,16 @@ static pid_t launch(const char *mode)
          tcsetpgrp(0, getpgrp()))) {
         perror("init: console foreground"); _exit(126);
     }
+    if (strcmp(mode, "stop")) {
+        struct winsize size;
+        if (ioctl(0, TIOCGWINSZ, &size) == 0 && (!size.ws_row || !size.ws_col)) {
+            size.ws_row = 24;
+            size.ws_col = 80;
+            if (ioctl(0, TIOCSWINSZ, &size) < 0) {
+                perror("init: console size"); _exit(126);
+            }
+        }
+    }
     char *env[] = {"PATH=/bin:/sbin:/usr/bin:/usr/sbin", "HOME=/var/root", "TERM=vt100", "PS1=darwin# ", NULL};
     char *rc[] = {"sh", "/etc/rc", (char *)mode, NULL};
     char *rescue[] = {"sh", "-i", NULL};

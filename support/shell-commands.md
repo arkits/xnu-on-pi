@@ -16,11 +16,11 @@ ARMv8 instruction compatibility. Accounts/fenv providers remain available.
 | date | Queued: multi-source date/vary, timezone and clock-setting behavior. |
 | dirname | Installed standalone `/bin/dirname`; behavior covered by guest command gate. |
 | echo | Installed standalone `/bin/echo`; behavior covered by guest command gate. |
-| env | Queued: envopts parsing, exec and environment behavior. |
+| env | Installed standalone; session workflow covered, broader edge cases remain. |
 | expr | Queued: generated parser and regex dependency closure. |
 | false | Installed standalone `/bin/false`; behavior covered by guest command gate. |
-| find | Queued: multi-source traversal, predicates, exec and filesystem behavior. |
-| getopt | Queued: compile, audit runtime exports and add command-specific behavior coverage. |
+| find | Installed standalone; session workflow covered, broader edge cases remain. |
+| getopt | Installed standalone; session workflow covered, broader edge cases remain. |
 | hexdump | Queued: multi-source formatting; also installs od. |
 | hostname | Queued: audit hostname syscalls with networking disabled; no socket restoration. |
 | id | Deferred: Apple OpenDirectory backend; plan local account-only mode without service machinery. |
@@ -31,14 +31,14 @@ ARMv8 instruction compatibility. Accounts/fenv providers remain available.
 | locate | Deferred: locate, locate.bigram, locate.code plus database/update script pipeline; persistent index policy needed. |
 | lockf | Queued: compile, audit runtime exports and add command-specific behavior coverage. |
 | logname | Queued: define expected getlogin behavior without login sessions. |
-| mktemp | Queued: compile, audit runtime exports and add command-specific behavior coverage. |
+| mktemp | Installed standalone; session workflow covered, broader edge cases remain. |
 | nice | Queued: compile, audit runtime exports and add command-specific behavior coverage. |
 | nohup | Queued: compile, audit runtime exports and add command-specific behavior coverage. |
 | path_helper | Queued: path configuration files and script output. |
 | printenv | Installed standalone `/bin/printenv`; behavior covered by guest command gate. |
 | printf | Installed standalone `/bin/printf`; behavior covered by guest command gate. |
 | pwd | Installed standalone `/bin/pwd`; behavior covered by guest command gate. |
-| realpath | Queued: compile, audit runtime exports and add command-specific behavior coverage. |
+| realpath | Installed standalone; session workflow covered, broader edge cases remain. |
 | renice | Queued: compile, audit runtime exports and add command-specific behavior coverage. |
 | script | Deferred: pseudo-terminal/session recording path needs runtime and kernel checks. |
 | seq | Queued: compile, audit runtime exports and add command-specific behavior coverage. |
@@ -59,7 +59,7 @@ ARMv8 instruction compatibility. Accounts/fenv providers remain available.
 | whereis | Queued: compile, audit runtime exports and add command-specific behavior coverage. |
 | which | Installed standalone `/bin/which`; behavior covered by guest command gate. |
 | who | Deferred: utmpx/wtmpx session records; no login database writer. |
-| xargs | Queued: argument sizing, substitution, subprocess and status handling. |
+| xargs | Installed standalone; session workflow covered, broader edge cases remain. |
 | yes | Installed standalone `/bin/yes`; behavior covered by guest command gate. |
 
 Additional products and aliases: `[` is installed as a symlink to `test`.
@@ -70,7 +70,7 @@ The upstream `ash` target is our existing `/bin/sh`. `locate.bigram` and
 
 The upstream alias wrapper list includes bg, cd, command, fc, fg, getopts, hash,
 jobs, read, type, ulimit, umask, unalias and wait. These are shell facilities;
-external wrappers are not staged. `fc`/history remains disabled. The alias row
+external wrappers are not staged. `fc`/history is available in zsh; sh still disables history. The alias row
 also covers the generic wrapper itself. Tests, xcconfigs, xcodescripts and the
 Xcode project are build/test metadata, not omitted command implementations.
 
@@ -84,11 +84,12 @@ pipelines, sleep validation and signal delivery to a child. Run:
 ```
 
 The console gate runs it before the existing random API and shutdown checks.
-Next batches should prioritize env, mktemp, realpath, find and xargs, then numeric
-and formatting tools. Service-dependent commands need explicit local behavior
+The zsh milestone adds env, mktemp, realpath, getopt, find and xargs.
+Remaining batches include numeric and formatting tools. Service-dependent commands need explicit local behavior
 or deferred status; do not restore launchd, OpenDirectory or sockets to link them.
 File utilities such as cp, mv, rm and mkdir belong to other source packages;
-they are outside this shell_cmds cohort and require a separate inventory.
+they are outside this shell_cmds cohort. The [session](session.md) stages selected
+file_cmds/text_cmds utilities and stty for 41 standalone commands in total.
 
 Validation: the first batch passes the QEMU console gate, including all command
 checks and the existing job-control, orphan, respawn, no-sockets, random API and

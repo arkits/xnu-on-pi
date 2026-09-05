@@ -9,6 +9,7 @@
 #include <fenv.h>
 #include <fcntl.h>
 #include <pwd.h>
+#include <grp.h>
 #include <stdio.h>
 #include <stdlib.h>
 #include <string.h>
@@ -35,8 +36,67 @@ static int missing_socket(long number, int family)
 static volatile sig_atomic_t continued;
 static void on_continue(int sig) { (void)sig; continued = 1; }
 
+static volatile sig_atomic_t mask_signal;
+static void on_mask_signal(int sig)
+{
+    sigset_t all;
+    mask_signal = sig;
+    sigfillset(&all);
+    (void)sigprocmask(SIG_BLOCK, &all, NULL);
+}
+
+static int check_suspend_mask(void)
+{
+    struct sigaction action = {.sa_handler = on_mask_signal}, saved_action;
+    sigset_t saved, blocked, temporary, observed;
+    sigemptyset(&action.sa_mask);
+    CHECK(sigaction(SIGUSR1, &action, &saved_action) == 0);
+    sigemptyset(&blocked);
+    sigaddset(&blocked, SIGUSR1);
+    CHECK(sigprocmask(SIG_SETMASK, &blocked, &saved) == 0);
+    sigemptyset(&temporary);
+    sigaddset(&temporary, SIGINT);
+    for (int i = 0; i < 32; ++i) {
+        mask_signal = 0;
+        pid_t sender = -1, stopper = -1;
+        if (i & 1) {
+            stopper = fork();
+            CHECK(stopper >= 0);
+            if (!stopper) { usleep(1000); raise(SIGSTOP); _exit(0); }
+        }
+        if (i & 1) {
+            sender = fork();
+            CHECK(sender >= 0);
+            if (!sender) { usleep(10000); kill(getppid(), SIGUSR1); _exit(0); }
+        } else {
+            CHECK(raise(SIGUSR1) == 0);
+        }
+        CHECK(sigsuspend(&temporary) == -1 && errno == EINTR);
+        CHECK(mask_signal == SIGUSR1);
+        CHECK(sigprocmask(SIG_BLOCK, NULL, &observed) == 0);
+        if (observed != blocked)
+            printf("CONSOLE mask expected=%x observed=%x\n", blocked, observed);
+        CHECK(observed == blocked);
+        if (stopper > 0) {
+            int status;
+            CHECK(waitpid(stopper, &status, WUNTRACED) == stopper && WIFSTOPPED(status));
+            CHECK(kill(stopper, SIGCONT) == 0);
+            CHECK(waitpid(stopper, &status, 0) == stopper && status == 0);
+        }
+        if (sender > 0) {
+            int status;
+            CHECK(waitpid(sender, &status, 0) == sender && status == 0);
+        }
+    }
+    CHECK(sigprocmask(SIG_SETMASK, &saved, NULL) == 0);
+    CHECK(sigaction(SIGUSR1, &saved_action, NULL) == 0);
+    puts("CONSOLE sigsuspend mask PASS");
+    return 0;
+}
+
 int main(int argc, char **argv)
 {
+    if (argc == 2 && !strcmp(argv[1], "--signal-mask")) return check_suspend_mask();
     if (argc == 2 && !strcmp(argv[1], "--no-sockets")) {
         /* DEVELOPMENT kernels may signal SIGSYS as well as returning ENOSYS. */
         CHECK(signal(SIGSYS, SIG_IGN) != SIG_ERR);
@@ -62,11 +122,14 @@ int main(int argc, char **argv)
     if (argc == 2 && !strcmp(argv[1], "--wait")) {
         CHECK(signal(SIGCONT, on_continue) != SIG_ERR);
         printf("JOB ready pid=%d\n", getpid()); fflush(stdout);
+        int last_foreground = 1;
         for (;;) {
-            if (continued) {
+            int foreground = tcgetpgrp(0) == getpgrp();
+            if (continued || foreground != last_foreground) {
                 continued = 0;
-                printf("JOB %s resumed\n", tcgetpgrp(0) == getpgrp() ? "foreground" : "background");
+                printf("JOB %s resumed\n", foreground ? "foreground" : "background");
                 fflush(stdout);
+                last_foreground = foreground;
             }
             usleep(10000);
         }
@@ -100,6 +163,12 @@ int main(int argc, char **argv)
     fprintf(stderr, "CONSOLE stderr PASS\n");
     struct passwd *pw = getpwnam("root");
     CHECK(pw && pw->pw_uid == 0 && !strcmp(pw->pw_dir, "/var/root"));
+    CHECK(getgrgid(0) && !strcmp(getgrgid(0)->gr_name, "wheel"));
+    setpwent();
+    pw = getpwent();
+    CHECK(pw && pw->pw_uid == 0);
+    CHECK(getpwent() == NULL);
+    endpwent();
     int file = open("/tmp/console-probe", O_RDWR | O_CREAT | O_EXCL, 0600);
     CHECK(file >= 0);
     CHECK(write(file, "darwin", 6) == 6 && lseek(file, 0, SEEK_SET) == 0);
