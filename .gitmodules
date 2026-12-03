@@ -1,6 +1,7 @@
 [submodule "xnu"]
 	path = xnu
 	url = https://github.com/tansanrao/xnu.git
+	branch = xnu-on-pi
 [submodule "AvailabilityVersions"]
 	path = AvailabilityVersions
 	url = https://github.com/apple-oss-distributions/AvailabilityVersions.git
@@ -9,28 +10,35 @@
 	url = https://github.com/apple-oss-distributions/libdispatch.git
 [submodule "libpthread"]
 	path = libpthread
-	url = https://github.com/apple-oss-distributions/libpthread.git
+	url = https://github.com/tansanrao/libpthread.git
+	branch = xnu-on-pi
 [submodule "bearssl"]
 	path = bearssl
 	url = https://www.bearssl.org/git/BearSSL
 [submodule "hfs"]
 	path = hfs
-	url = https://github.com/apple-oss-distributions/hfs.git
+	url = https://github.com/tansanrao/hfs.git
+	branch = xnu-on-pi
 [submodule "Libc"]
 	path = Libc
-	url = https://github.com/apple-oss-distributions/Libc.git
+	url = https://github.com/tansanrao/Libc.git
+	branch = xnu-on-pi
 [submodule "libmalloc"]
 	path = libmalloc
-	url = https://github.com/apple-oss-distributions/libmalloc.git
+	url = https://github.com/tansanrao/libmalloc.git
+	branch = xnu-on-pi
 [submodule "libplatform"]
 	path = libplatform
-	url = https://github.com/apple-oss-distributions/libplatform.git
+	url = https://github.com/tansanrao/libplatform.git
+	branch = xnu-on-pi
 [submodule "dyld"]
 	path = dyld
-	url = https://github.com/apple-oss-distributions/dyld.git
+	url = https://github.com/tansanrao/dyld.git
+	branch = xnu-on-pi
 [submodule "Libsystem"]
 	path = Libsystem
-	url = https://github.com/apple-oss-distributions/Libsystem.git
+	url = https://github.com/tansanrao/Libsystem.git
+	branch = xnu-on-pi
 [submodule "libclosure"]
 	path = libclosure
 	url = https://github.com/apple-oss-distributions/libclosure.git
@@ -39,7 +47,8 @@
 	url = https://github.com/apple-oss-distributions/CoreOSMakefiles.git
 [submodule "launchd"]
 	path = launchd
-	url = https://github.com/apple-oss-distributions/launchd.git
+	url = https://github.com/tansanrao/launchd.git
+	branch = xnu-on-pi
 [submodule "shell_cmds"]
 	path = shell_cmds
 	url = https://github.com/apple-oss-distributions/shell_cmds.git
@@ -48,25 +57,31 @@
 	url = https://github.com/apple-oss-distributions/expat.git
 [submodule "Libinfo"]
 	path = Libinfo
-	url = https://github.com/apple-oss-distributions/Libinfo.git
+	url = https://github.com/tansanrao/Libinfo.git
+	branch = xnu-on-pi
 [submodule "zsh"]
 	path = zsh
-	url = https://github.com/apple-oss-distributions/zsh.git
+	url = https://github.com/tansanrao/zsh.git
+	branch = xnu-on-pi
 [submodule "ncurses"]
 	path = ncurses
-	url = https://github.com/apple-oss-distributions/ncurses.git
+	url = https://github.com/tansanrao/ncurses.git
+	branch = xnu-on-pi
 [submodule "file_cmds"]
 	path = file_cmds
-	url = https://github.com/apple-oss-distributions/file_cmds.git
+	url = https://github.com/tansanrao/file_cmds.git
+	branch = xnu-on-pi
 [submodule "text_cmds"]
 	path = text_cmds
-	url = https://github.com/apple-oss-distributions/text_cmds.git
+	url = https://github.com/tansanrao/text_cmds.git
+	branch = xnu-on-pi
 [submodule "less"]
 	path = less
 	url = https://github.com/apple-oss-distributions/less.git
 [submodule "vim"]
 	path = vim
-	url = https://github.com/apple-oss-distributions/vim.git
+	url = https://github.com/tansanrao/vim.git
+	branch = xnu-on-pi
 [submodule "libutil"]
 	path = libutil
 	url = https://github.com/apple-oss-distributions/libutil.git
