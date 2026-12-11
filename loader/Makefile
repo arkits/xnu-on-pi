@@ -112,9 +112,11 @@ $(BUILD_DIR)/Loader.o: Loader.swift Firmware.swift $(BUILD_DIR)/flags | $(BUILD_
 $(BUILD_DIR)/Entropy.o: Entropy.c ../xnu/pexpert/pexpert/arm64/bcm_rng200.h $(BUILD_DIR)/flags | $(BUILD_DIR)
 	$(CLANG) $(CLANGFLAGS) -Os -I../xnu/pexpert/pexpert -c $< -o $@
 
+# Root device: md0 (embedded RAM disk) or sd0 (SD card, bcm_sdhci driver).
+ROOTDEV ?= md0
 BOOTARGS ?=
 $(BUILD_DIR)/BootArgs.o: BootArgs.c FORCE | $(BUILD_DIR)
-	$(CLANG) $(CLANGFLAGS) -Os -DLOADER_EXTRA_BOOTARGS='"$(BOOTARGS)"' -c $< -o $@
+	$(CLANG) $(CLANGFLAGS) -Os -DLOADER_EXTRA_BOOTARGS='"rd=$(ROOTDEV) $(BOOTARGS)"' -c $< -o $@
 
 $(BUILD_DIR)/Framebuffer.o: Framebuffer.c $(BUILD_DIR)/flags | $(BUILD_DIR)
 	$(CLANG) $(CLANGFLAGS) -Os -c $< -o $@

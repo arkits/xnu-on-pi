@@ -911,13 +911,13 @@ private func buildBootArgs(
 
 #if ABI_TEST
     let commandLine: StaticString =
-        "debug=0xa serial=3 -noprogress rd=md0 enable_skstb=1"
+        "debug=0xa serial=3 -noprogress enable_skstb=1"
 #elseif BCM2711_IRQ_TEST
     let commandLine: StaticString =
-        "debug=0xa serial=3 -noprogress rd=md0 bcm2711-irq-test=1"
+        "debug=0xa serial=3 -noprogress bcm2711-irq-test=1"
 #else
     let commandLine: StaticString =
-        "debug=0xa serial=3 -noprogress rd=md0"
+        "debug=0xa serial=3 -noprogress"
 #endif
 
     for index in 0..<commandLine.utf8CodeUnitCount {
