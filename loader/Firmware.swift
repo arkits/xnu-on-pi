@@ -3,6 +3,9 @@
 struct FirmwareInfo {
     var totalRAM: UInt64 = 0
     var bankEnd: UInt64 = 0
+    // The first RAM bank above the boot bank (Pi 4: above the VideoCore carve-out).
+    var upperStart: UInt64 = UInt64.max
+    var upperEnd: UInt64 = 0
     var reservedFrom: UInt64 = UInt64.max
     var compatible = false
     var psciSMC = false
@@ -307,6 +310,9 @@ struct FirmwareTree {
                     if address <= kernelBase && address + length > kernelBase {
                         guard info.bankEnd == 0 else { firmwareFail("overlapping boot RAM banks") }
                         info.bankEnd = address + length
+                    } else if address > kernelBase && address < info.upperStart {
+                        info.upperStart = address
+                        info.upperEnd = address + length
                     }
                 } else {
                     reserve(address, length, kernelBase: kernelBase, info: &info)

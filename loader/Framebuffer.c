@@ -122,3 +122,15 @@ int loader_framebuffer_init(uint32_t width, uint32_t height,
     }
     return 1;
 }
+
+/* Board revision (tag 0x00010002); 0 if the firmware does not answer. */
+uint32_t loader_board_revision(void)
+{
+    property[0] = 7 * 4;
+    property[1] = 0;
+    property[2] = 0x00010002U; property[3] = 4; property[4] = 0;
+    property[5] = 0;
+    property[6] = 0;
+    if (!mbox_call()) return 0;
+    return property[5];
+}

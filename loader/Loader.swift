@@ -928,11 +928,38 @@ private func buildBootArgs(
         )
     }
 
-    args.storeBytes(
-        of: UInt8(0),
-        toByteOffset: 108 + commandLine.utf8CodeUnitCount,
-        as: UInt8.self
-    )
+    var end = 108 + commandLine.utf8CodeUnitCount
+    func append(_ text: StaticString) {
+        for index in 0..<text.utf8CodeUnitCount {
+            args.storeBytes(of: text.utf8Start[index], toByteOffset: end, as: UInt8.self)
+            end += 1
+        }
+    }
+    func appendHex(_ value: UInt64) {
+        append("0x")
+        var shift = 60
+        while shift >= 0 {
+            let digit = UInt8((value >> UInt64(shift)) & 0xf)
+            args.storeBytes(of: digit < 10 ? 48 + digit : 87 + digit, toByteOffset: end, as: UInt8.self)
+            end += 1
+            shift -= 4
+        }
+    }
+    if reservedHoleSize != 0 {
+        append(" rsvd_base="); appendHex(reservedHoleBase)
+        append(" rsvd_size="); appendHex(reservedHoleSize)
+    }
+    let extraLength = loaderExtraBootArgsLength()
+    if extraLength > 0 {
+        let extra = loaderExtraBootArgs()
+        guard end + 1 + extraLength < 108 + 608 else { firmwareFail("boot-args too long") }
+        append(" ")
+        for index in 0..<extraLength {
+            args.storeBytes(of: extra[index], toByteOffset: end, as: UInt8.self)
+            end += 1
+        }
+    }
+    args.storeBytes(of: UInt8(0), toByteOffset: end, as: UInt8.self)
 
     args.storeBytes(
         of: actualMemorySize,
@@ -941,8 +968,21 @@ private func buildBootArgs(
     )
 }
 
+// RAM between the boot bank and the next one (Pi 4: the VideoCore carve-out). XNU
+// manages one contiguous range, so the loader hands it the whole span and names
+// the hole in rsvd_base=/rsvd_size=; pmap_startup() retires those pages.
+private var reservedHoleBase: UInt64 = 0
+private var reservedHoleSize: UInt64 = 0
+
+@_silgen_name("loader_extra_bootargs")
+private func loaderExtraBootArgs() -> UnsafePointer<UInt8>
+@_silgen_name("loader_extra_bootargs_length")
+private func loaderExtraBootArgsLength() -> Int
+
 // Framebuffer.c: firmware (mailbox) framebuffer. Fields: physical, size, width, height, pitch, depth.
 typealias LoaderFramebuffer = (UInt64, UInt64, UInt64, UInt64, UInt64, UInt64)
+@_silgen_name("loader_board_revision")
+private func loaderBoardRevision() -> UInt32
 @_silgen_name("loader_framebuffer_init")
 private func loaderFramebufferInit(_ width: UInt32, _ height: UInt32,
     _ framebuffer: UnsafeMutableRawPointer) -> Int32
@@ -1015,9 +1055,31 @@ public func loaderMain(
     write("FDT address: "); writeHex(fdtAddress); write("\n")
 #endif
     let tree = FirmwareTree(firmwareFDT, available: Int(min(0x200000, mappedRAMEnd - fdtAddress)))
-    let firmware = tree.read(kernelBase: kernelPhysicalBase, pi5: pi5)
+    var firmware = tree.read(kernelBase: kernelPhysicalBase, pi5: pi5)
     actualMemorySize = firmware.totalRAM
     physicalMemorySize = min(firmware.usableEnd, mappedRAMEnd)
+
+    if !pi5 && firmware.upperEnd <= firmware.upperStart {
+        // QEMU's raspi4b DTB omits the bank above the VideoCore carve-out.
+        // New-style revisions encode the fitted RAM in bits 20-22.
+        let revision = loaderBoardRevision()
+        if revision & (1 << 23) != 0 {
+            let fitted = UInt64(0x1000_0000) << UInt64((revision >> 20) & 7)
+            if fitted > 0x4000_0000 && firmware.usableEnd <= 0x4000_0000 {
+                firmware.upperStart = 0x4000_0000
+                firmware.upperEnd = min(fitted, 0xfc00_0000)
+            }
+        }
+    }
+    if !pi5 && firmware.upperEnd > firmware.upperStart
+        && firmware.upperStart >= firmware.usableEnd
+        && firmware.upperStart - firmware.usableEnd <= 0x1000_0000 {
+        reservedHoleBase = firmware.usableEnd
+        reservedHoleSize = firmware.upperStart - firmware.usableEnd
+        physicalMemorySize = min(firmware.upperEnd, mappedRAMEnd) & ~UInt64(4095)
+        write("RAM: hole "); writeHex(reservedHoleBase); write(" + "); writeHex(reservedHoleSize)
+        write(", XNU range ends "); writeHex(physicalMemorySize); write("\n")
+    }
 
     var video: LoaderFramebuffer = (0, 0, 0, 0, 0, 0)
     if !pi5 {
@@ -1027,7 +1089,9 @@ public func loaderMain(
         if ok == 1 {
             // XNU manages one contiguous range above the kernel; keep the
             // framebuffer out of it.
-            if video.0 < physicalMemorySize && video.0 + video.1 > kernelPhysicalBase {
+            let inHole = video.0 >= reservedHoleBase
+                && video.0 + video.1 <= reservedHoleBase + reservedHoleSize
+            if !inHole && video.0 < physicalMemorySize && video.0 + video.1 > kernelPhysicalBase {
                 physicalMemorySize = video.0 & ~(kernelPageSize - 1)
             }
             write("Framebuffer: "); writeHex(video.0)
