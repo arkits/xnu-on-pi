@@ -1,7 +1,7 @@
 [submodule "xnu"]
 	path = xnu
-	url = https://github.com/tansanrao/xnu.git
-	branch = xnu-on-pi
+	url = https://github.com/arkits/xnu.git
+	branch = rpi4-tvos
 [submodule "AvailabilityVersions"]
 	path = AvailabilityVersions
 	url = https://github.com/apple-oss-distributions/AvailabilityVersions.git
