@@ -633,6 +633,16 @@ private struct AppleDeviceTreeWriter {
         writeUInt32(fourth)
     }
 
+    mutating func uint32PairProperty(
+        _ name: StaticString,
+        _ first: UInt32,
+        _ second: UInt32
+    ) {
+        propertyHeader(name, length: 8)
+        writeUInt32(first)
+        writeUInt32(second)
+    }
+
     mutating func uint64Property(
         _ name: StaticString,
         _ value: UInt64
@@ -649,6 +659,19 @@ private struct AppleDeviceTreeWriter {
         propertyHeader(name, length: 16)
         writeUInt64(first)
         writeUInt64(second)
+    }
+
+    /// Copy pre-formatted property records (name[32], length, padded value) of an identity section.
+    mutating func identityRecords(_ section: Int32) {
+        let size = Int(loaderIdentitySize(section))
+        guard size > 0 else { return }
+        guard UInt64(offset + size) <= appleDeviceTreeMaximumSize else {
+            firmwareFail("Apple device tree identity exceeds buffer")
+        }
+        let bytes = loaderIdentityBytes(section)
+        for index in 0..<size {
+            writeByte(bytes[index])
+        }
     }
 
     mutating func randomSeedProperty() {
@@ -721,11 +744,18 @@ private func buildAppleDeviceTree(
     // │   ├── interrupt-controller
     // │   └── watchdog
     // └── defaults
-    tree.node(properties: 1, children: pi5 ? 6 : 5)
+    let rootIdentity = loaderIdentityCount(0)
+    let productIdentity = loaderIdentityCount(1)
+    tree.node(properties: 1 + rootIdentity, children: (pi5 ? 6 : 5) + 2)
     tree.stringProperty("name", "device-tree")
+    tree.identityRecords(0)
 
-    tree.node(properties: 6, children: 1)
+    tree.node(properties: 8, children: 1)
     tree.stringProperty("name", "chosen")
+    // The display tvOS is told about (MiniIOMobileFramebuffer): the mailbox
+    // framebuffer's size, one pixel a point.
+    tree.uint32PairProperty("display-size", UInt32(displayWidth), UInt32(displayHeight))
+    tree.uint32Property("display-scale", 1)
     tree.uint32Property("embedded-panic-log-size", 0x80000)
     tree.uint64Property("dram-base", loaderPhysicalBase)
     tree.uint64Property(
@@ -819,6 +849,15 @@ private func buildAppleDeviceTree(
     tree.node(properties: 2, children: 0)
     tree.stringProperty("name", "defaults")
     tree.uint32Property("serial-device", 1)
+
+    // The device's identity (tools/mkidentity-tv.py): what tvOS believes it runs on.
+    tree.node(properties: 1 + productIdentity, children: 0)
+    tree.stringProperty("name", "product")
+    tree.identityRecords(1)
+
+    // NVRAM's node: keybagd and others look it up (no NVRAM driver behind it).
+    tree.node(properties: 1, children: 0)
+    tree.stringProperty("name", "options")
 
     if pi5 {
         tree.node(properties: 3, children: 0)
@@ -974,6 +1013,17 @@ private func buildBootArgs(
 private var reservedHoleBase: UInt64 = 0
 private var reservedHoleSize: UInt64 = 0
 
+/// The display: the mailbox framebuffer, and what tvOS is told (/chosen/display-size). 720p.
+private let displayWidth = 1280
+private let displayHeight = 720
+
+@_silgen_name("loader_identity_count")
+private func loaderIdentityCount(_ section: Int32) -> UInt32
+@_silgen_name("loader_identity_size")
+private func loaderIdentitySize(_ section: Int32) -> UInt32
+@_silgen_name("loader_identity_bytes")
+private func loaderIdentityBytes(_ section: Int32) -> UnsafePointer<UInt8>
+
 @_silgen_name("loader_extra_bootargs")
 private func loaderExtraBootArgs() -> UnsafePointer<UInt8>
 @_silgen_name("loader_extra_bootargs_length")
@@ -1084,7 +1134,7 @@ public func loaderMain(
     var video: LoaderFramebuffer = (0, 0, 0, 0, 0, 0)
     if !pi5 {
         let ok = withUnsafeMutableBytes(of: &video) {
-            loaderFramebufferInit(1280, 720, $0.baseAddress!)
+            loaderFramebufferInit(UInt32(displayWidth), UInt32(displayHeight), $0.baseAddress!)
         }
         if ok == 1 {
             // XNU manages one contiguous range above the kernel; keep the
