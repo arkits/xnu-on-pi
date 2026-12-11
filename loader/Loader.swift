@@ -63,7 +63,7 @@ nonisolated(unsafe) private var actualMemorySize: UInt64 = 0
 
 // Reserve one XNU page for the synthetic Apple device tree. boot_argsSize is
 // sizeof(boot_args) for this XNU release's arm64 ABI.
-private let appleDeviceTreeMaximumSize: UInt64 = 0x4000
+private let appleDeviceTreeMaximumSize: UInt64 = 0x8000
 private let bootArgsSize: UInt64 = 1152
 
 // Assembly removes the temporary identity map before entering XNU at EL1. It never returns because
@@ -746,15 +746,18 @@ private func buildAppleDeviceTree(
     // └── defaults
     let rootIdentity = loaderIdentityCount(0)
     let productIdentity = loaderIdentityCount(1)
+    let chosenIdentity = loaderIdentityCount(2)
     tree.node(properties: 1 + rootIdentity, children: (pi5 ? 6 : 5) + 2)
     tree.stringProperty("name", "device-tree")
     tree.identityRecords(0)
 
-    tree.node(properties: 8, children: 1)
+    tree.node(properties: 8 + chosenIdentity, children: chosenIdentity > 0 ? 2 : 1)
     tree.stringProperty("name", "chosen")
-    // The display tvOS is told about (MiniIOMobileFramebuffer): the mailbox
-    // framebuffer's size, one pixel a point.
-    tree.uint32PairProperty("display-size", UInt32(displayWidth), UInt32(displayHeight))
+    // NVRAM image, chip identity... (tools/mkidentity-tv.py): what iBoot would report.
+    tree.identityRecords(2)
+    // The display tvOS is told about (MiniIOMobileFramebuffer): 1080p, one pixel a
+    // point; each swap is scaled to the mailbox framebuffer.
+    tree.uint32PairProperty("display-size", UInt32(tvDisplayWidth), UInt32(tvDisplayHeight))
     tree.uint32Property("display-scale", 1)
     tree.uint32Property("embedded-panic-log-size", 0x80000)
     tree.uint64Property("dram-base", loaderPhysicalBase)
@@ -775,6 +778,13 @@ private func buildAppleDeviceTree(
     tree.node(properties: 2, children: 0)
     tree.stringProperty("name", "memory-map")
     tree.uint64PairProperty("RAMDisk", rootAddress, rootSize)
+
+    // The boot manifest's properties, as iBoot publishes them: libimage4
+    // requires the node (empty: no manifest here).
+    if chosenIdentity > 0 {
+        tree.node(properties: 1, children: 0)
+        tree.stringProperty("name", "manifest-properties")
+    }
 
     tree.node(properties: 1, children: 4)
     tree.stringProperty("name", "cpus")
@@ -1013,9 +1023,14 @@ private func buildBootArgs(
 private var reservedHoleBase: UInt64 = 0
 private var reservedHoleSize: UInt64 = 0
 
-/// The display: the mailbox framebuffer, and what tvOS is told (/chosen/display-size). 720p.
+/// The mailbox framebuffer (the panel): 720p.
 private let displayWidth = 1280
 private let displayHeight = 720
+/// What tvOS is told the display is: 1080p, the size tvOS renders its interface at. With a smaller
+/// display CoreAnimation scales each frame with the hardware scaler, which the Pi does not have, and
+/// cancels every swap; MiniIOMobileFramebuffer scales to the real framebuffer instead.
+private let tvDisplayWidth = 1920
+private let tvDisplayHeight = 1080
 
 @_silgen_name("loader_identity_count")
 private func loaderIdentityCount(_ section: Int32) -> UInt32
