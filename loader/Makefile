@@ -112,6 +112,9 @@ $(BUILD_DIR)/Loader.o: Loader.swift Firmware.swift $(BUILD_DIR)/flags | $(BUILD_
 $(BUILD_DIR)/Entropy.o: Entropy.c ../xnu/pexpert/pexpert/arm64/bcm_rng200.h $(BUILD_DIR)/flags | $(BUILD_DIR)
 	$(CLANG) $(CLANGFLAGS) -Os -I../xnu/pexpert/pexpert -c $< -o $@
 
+$(BUILD_DIR)/Framebuffer.o: Framebuffer.c $(BUILD_DIR)/flags | $(BUILD_DIR)
+	$(CLANG) $(CLANGFLAGS) -Os -c $< -o $@
+
 $(BUILD_DIR)/start.o: start.S $(BUILD_DIR)/flags | $(BUILD_DIR)
 	$(CLANG) $(CLANGFLAGS) \
 		-c $< -o $@
@@ -124,10 +127,10 @@ $(BUILD_DIR)/kernel_blob.o: kernel_blob.S $(KERNEL) $(BUILD_DIR)/blob-paths $(BU
 $(BUILD_DIR)/root_blob.o: root_blob.S $(ROOT_IMAGE) $(BUILD_DIR)/blob-paths $(BUILD_DIR)/flags | $(BUILD_DIR)
 	$(CLANG) $(CLANGFLAGS) -DROOT_IMAGE_PATH=\"$(abspath $(ROOT_IMAGE))\" -c $< -o $@
 
-$(ELF): $(BUILD_DIR)/Entropy.o $(BUILD_DIR)/start.o $(BUILD_DIR)/Loader.o $(PAYLOAD_OBJECTS) linker.ld $(BUILD_DIR)/flags
+$(ELF): $(BUILD_DIR)/Entropy.o $(BUILD_DIR)/Framebuffer.o $(BUILD_DIR)/start.o $(BUILD_DIR)/Loader.o $(PAYLOAD_OBJECTS) linker.ld $(BUILD_DIR)/flags
 	$(LLD) $(LDFLAGS) \
 		$(BUILD_DIR)/start.o \
-		$(BUILD_DIR)/Loader.o $(BUILD_DIR)/Entropy.o \
+		$(BUILD_DIR)/Loader.o $(BUILD_DIR)/Entropy.o $(BUILD_DIR)/Framebuffer.o \
 		$(PAYLOAD_OBJECTS) \
  		-o $@
 

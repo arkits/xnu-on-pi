@@ -838,7 +838,8 @@ private func buildBootArgs(
     kernel: LoadedKernel,
     deviceTreeAddress: UInt64,
     deviceTreeLength: UInt64,
-    topOfKernelData: UInt64
+    topOfKernelData: UInt64,
+    video: LoaderFramebuffer
 ) {
 
     // Zero the entire ABI structure so video information, machineType,
@@ -882,6 +883,18 @@ private func buildBootArgs(
         toByteOffset: 32,
         as: UInt64.self
     )
+
+    // Boot_Video at offset 40: v_baseAddr, v_display, v_rowBytes, v_width,
+    // v_height, v_depth. Bit 0 of v_baseAddr marks a physical address that
+    // initialize_screen() maps itself; v_display = 0 selects the text console.
+    if video.0 != 0 {
+        args.storeBytes(of: video.0 | 1, toByteOffset: 40, as: UInt64.self)
+        args.storeBytes(of: UInt64(0), toByteOffset: 48, as: UInt64.self)
+        args.storeBytes(of: video.4, toByteOffset: 56, as: UInt64.self)
+        args.storeBytes(of: video.2, toByteOffset: 64, as: UInt64.self)
+        args.storeBytes(of: video.3, toByteOffset: 72, as: UInt64.self)
+        args.storeBytes(of: video.5, toByteOffset: 80, as: UInt64.self)
+    }
 
     args.storeBytes(
         of: kernel.virtualBase
@@ -927,6 +940,12 @@ private func buildBootArgs(
         as: UInt64.self
     )
 }
+
+// Framebuffer.c: firmware (mailbox) framebuffer. Fields: physical, size, width, height, pitch, depth.
+typealias LoaderFramebuffer = (UInt64, UInt64, UInt64, UInt64, UInt64, UInt64)
+@_silgen_name("loader_framebuffer_init")
+private func loaderFramebufferInit(_ width: UInt32, _ height: UInt32,
+    _ framebuffer: UnsafeMutableRawPointer) -> Int32
 
 @_silgen_name("psci_version")
 private func psciVersion() -> UInt64
@@ -999,6 +1018,25 @@ public func loaderMain(
     let firmware = tree.read(kernelBase: kernelPhysicalBase, pi5: pi5)
     actualMemorySize = firmware.totalRAM
     physicalMemorySize = min(firmware.usableEnd, mappedRAMEnd)
+
+    var video: LoaderFramebuffer = (0, 0, 0, 0, 0, 0)
+    if !pi5 {
+        let ok = withUnsafeMutableBytes(of: &video) {
+            loaderFramebufferInit(1280, 720, $0.baseAddress!)
+        }
+        if ok == 1 {
+            // XNU manages one contiguous range above the kernel; keep the
+            // framebuffer out of it.
+            if video.0 < physicalMemorySize && video.0 + video.1 > kernelPhysicalBase {
+                physicalMemorySize = video.0 & ~(kernelPageSize - 1)
+            }
+            write("Framebuffer: "); writeHex(video.0)
+            write(" pitch "); writeHex(video.4); write("\n")
+        } else {
+            video = (0, 0, 0, 0, 0, 0)
+            write("Framebuffer: firmware refused; serial only\n")
+        }
+    }
 #if LOADER_DIAGNOSTIC
     write("UART RX INTID: "); writeHex(UInt64(firmware.uartINTID)); write("\n")
     write("Total firmware RAM: "); writeHex(actualMemorySize); write("\n")
@@ -1088,7 +1126,8 @@ public func loaderMain(
         kernel: kernel,
         deviceTreeAddress: deviceTreeAddress,
         deviceTreeLength: deviceTreeLength,
-        topOfKernelData: topOfKernelData
+        topOfKernelData: topOfKernelData,
+        video: video
     )
 
     write("Entering XNU at EL1.\n")
