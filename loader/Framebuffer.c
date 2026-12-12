@@ -157,3 +157,96 @@ uint32_t loader_board_revision(void)
     if (!mbox_call()) return 0;
     return property[5];
 }
+
+/*
+ * Boot diagnostics a real Pi 4 can show without a serial cable.
+ *
+ * The green ACT LED is GPIO 42 on the Pi 4 (active high), driven straight
+ * from the GPIO block, no firmware involved:
+ *   on            the loader is running
+ *   fast blinks   the firmware refused the framebuffer (loader halted)
+ *   slow blinks   the loader stopped on an error (message on the screen)
+ * Once the framebuffer is up, everything the loader writes to the UART is
+ * also drawn on it, in white on dark blue, with XNU's 8x16 ISO font.
+ */
+#include "../xnu/osfmk/console/iso_font.c"
+
+#define GPIO_BASE   0xFE200000UL
+#define GPFSEL4     0x10
+#define GPSET1      0x20
+#define GPCLR1      0x2C
+#define ACT_LED_BIT (42 - 32)
+#define CON_FG      0x00FFFFFFU
+#define CON_BG      0x00102850U
+
+static volatile uint32_t *con_pixels;
+static uint32_t con_stride, con_cols, con_rows, con_col, con_row;
+
+void loader_led(int on)
+{
+#if !BCM2712
+    volatile uint32_t *gpio = (volatile uint32_t *)GPIO_BASE;
+    uint32_t sel = gpio[GPFSEL4 / 4];
+    sel = (sel & ~(7U << 6)) | (1U << 6);       /* GPIO 42: output */
+    gpio[GPFSEL4 / 4] = sel;
+    gpio[(on ? GPSET1 : GPCLR1) / 4] = 1U << ACT_LED_BIT;
+#else
+    (void)on;
+#endif
+}
+
+static void delay_ms(uint32_t ms)
+{
+    uint64_t freq, start, now;
+    __asm__ volatile("mrs %0, cntfrq_el0" : "=r"(freq));
+    __asm__ volatile("isb; mrs %0, cntpct_el0" : "=r"(start));
+    uint64_t ticks = freq / 1000 * ms;
+    do {
+        __asm__ volatile("isb; mrs %0, cntpct_el0" : "=r"(now));
+    } while (now - start < ticks);
+}
+
+void loader_led_blink_forever(uint32_t period_ms)
+{
+    for (;;) {
+        loader_led(1); delay_ms(period_ms / 2);
+        loader_led(0); delay_ms(period_ms / 2);
+    }
+}
+
+static void con_fill_row(uint32_t row)
+{
+    volatile uint32_t *line = con_pixels + (uint64_t)row * 16 * con_stride;
+    for (uint64_t p = 0; p < (uint64_t)16 * con_stride; p++) line[p] = CON_BG;
+    dcache_clean_invalidate(line, (size_t)16 * con_stride * 4);
+}
+
+void loader_console_attach(uint64_t physical, uint32_t width, uint32_t height, uint32_t pitch)
+{
+    con_pixels = (volatile uint32_t *)(uintptr_t)physical;
+    con_stride = pitch / 4;
+    con_cols = width / 8;
+    con_rows = height / 16;
+    con_col = con_row = 0;
+    for (uint32_t r = 0; r < con_rows; r++) con_fill_row(r);
+}
+
+void loader_console_putc(uint8_t c)
+{
+    if (!con_pixels) return;
+    if (c == '\r') { con_col = 0; return; }
+    if (c == '\n' || con_col >= con_cols) {
+        con_col = 0;
+        con_row = (con_row + 1) % con_rows;
+        con_fill_row(con_row);              /* wrap to the top, clearing as it goes */
+        if (c == '\n') return;
+    }
+    const unsigned char *glyph = &iso_font[c * 16];
+    volatile uint32_t *cell = con_pixels + (uint64_t)con_row * 16 * con_stride + con_col * 8;
+    for (int y = 0; y < 16; y++) {
+        volatile uint32_t *px = cell + (uint64_t)y * con_stride;
+        for (int x = 0; x < 8; x++) px[x] = (glyph[y] >> x) & 1 ? CON_FG : CON_BG;
+        dcache_clean_invalidate(px, 32);
+    }
+    con_col++;
+}

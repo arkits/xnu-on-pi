@@ -91,7 +91,18 @@ private func writeByte(_ byte: UInt8) {
     // The PL011 data register is 32 bits wide, although only the low byte
     // contains the character being transmitted.
     uartData.store(UInt32(byte))
+    loaderConsolePutc(byte)
 }
+
+// Framebuffer.c: the loader's text on the framebuffer, and the Pi 4 ACT LED.
+@_silgen_name("loader_console_putc")
+private func loaderConsolePutc(_ byte: UInt8)
+@_silgen_name("loader_console_attach")
+private func loaderConsoleAttach(_ physical: UInt64, _ width: UInt32, _ height: UInt32, _ pitch: UInt32)
+@_silgen_name("loader_led")
+private func loaderLED(_ on: Int32)
+@_silgen_name("loader_led_blink_forever")
+private func loaderLEDBlinkForever(_ periodMS: UInt32) -> Never
 
 // Write a string to UART0.
 private func write(_ string: StaticString) {
@@ -116,7 +127,8 @@ func firmwareFail(_ message: StaticString) -> Never {
     write(message)
     write("\n")
 
-    // Spin because there is nowhere to return to.
+    // Nowhere to return to: blink the ACT LED slowly (Pi 4) or spin.
+    if !pi5 { loaderLEDBlinkForever(1000) }
     while true {
     }
 }
@@ -1105,6 +1117,23 @@ public func loaderMain(
         VolatileMappedRegister<UInt32>(unsafeBitPattern: uartBase + 0x44).store(0x7ff)
         control.store(control.load() | 0x301)
     }
+    var video: LoaderFramebuffer = (0, 0, 0, 0, 0, 0)
+    if !pi5 {
+        // Before anything that can fail: the ACT LED says the loader runs, and the
+        // framebuffer shows what it writes from here on (a real Pi has no other output
+        // without a serial cable).
+        loaderLED(1)
+        let ok = withUnsafeMutableBytes(of: &video) {
+            loaderFramebufferInit(UInt32(displayWidth), UInt32(displayHeight), $0.baseAddress!)
+        }
+        if ok == 1 {
+            loaderConsoleAttach(video.0, UInt32(video.2), UInt32(video.3), UInt32(video.4))
+        } else {
+            video = (0, 0, 0, 0, 0, 0)
+            write("Framebuffer: firmware refused\n")
+            loaderLEDBlinkForever(200)
+        }
+    }
     write(pi5 ? "BCM2712 Pi 5 loader\n" : "BCM2711 Pi 4 loader\n")
 #if LOADER_DIAGNOSTIC
     write("Firmware entry EL: "); writeHex(firmwareEL)
@@ -1120,7 +1149,11 @@ public func loaderMain(
     write("FDT address: "); writeHex(fdtAddress); write("\n")
 #endif
     let tree = FirmwareTree(firmwareFDT, available: Int(min(0x200000, mappedRAMEnd - fdtAddress)))
+    write("FDT at "); writeHex(fdtAddress); write(": reading\n")
     var firmware = tree.read(kernelBase: kernelPhysicalBase, pi5: pi5)
+    write("FDT: RAM "); writeHex(firmware.totalRAM); write(", boot bank usable to ")
+    writeHex(firmware.usableEnd); write(", next bank "); writeHex(firmware.upperStart)
+    write(" - "); writeHex(firmware.upperEnd); write("\n")
     actualMemorySize = firmware.totalRAM
     physicalMemorySize = min(firmware.usableEnd, mappedRAMEnd)
 
@@ -1146,12 +1179,8 @@ public func loaderMain(
         write(", XNU range ends "); writeHex(physicalMemorySize); write("\n")
     }
 
-    var video: LoaderFramebuffer = (0, 0, 0, 0, 0, 0)
     if !pi5 {
-        let ok = withUnsafeMutableBytes(of: &video) {
-            loaderFramebufferInit(UInt32(displayWidth), UInt32(displayHeight), $0.baseAddress!)
-        }
-        if ok == 1 {
+        if video.1 != 0 {
             // XNU manages one contiguous range above the kernel; keep the
             // framebuffer out of it.
             let inHole = video.0 >= reservedHoleBase
@@ -1161,9 +1190,6 @@ public func loaderMain(
             }
             write("Framebuffer: "); writeHex(video.0)
             write(" pitch "); writeHex(video.4); write("\n")
-        } else {
-            video = (0, 0, 0, 0, 0, 0)
-            write("Framebuffer: firmware refused; serial only\n")
         }
     }
 #if LOADER_DIAGNOSTIC
