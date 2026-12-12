@@ -70,6 +70,10 @@ psci_secondary_entry_address:
     eret
 
 .Lprimary_el1:
+    // Catch the loader's own exceptions: report and blink, never hang silently.
+    adr x1, loader_vectors
+    msr vbar_el1, x1
+    isb
     ldr x1, =__bss_start
     ldr x2, =__bss_end
 1:
@@ -182,6 +186,40 @@ psci_version:
     smc #0
     ret
 .size psci_version, . - psci_version
+
+// Each entry passes ESR, ELR, FAR and its own index to loader_exception
+// on a fresh stack.
+.macro loader_vector index
+    .balign 128
+    mrs x0, esr_el1
+    mrs x1, elr_el1
+    mrs x2, far_el1
+    mov x3, #\index
+    ldr x4, =__stack_top
+    mov sp, x4
+    b loader_exception
+.endm
+
+.text
+.balign 2048
+loader_vectors:
+    loader_vector 0
+    loader_vector 1
+    loader_vector 2
+    loader_vector 3
+    loader_vector 4
+    loader_vector 5
+    loader_vector 6
+    loader_vector 7
+    loader_vector 8
+    loader_vector 9
+    loader_vector 10
+    loader_vector 11
+    loader_vector 12
+    loader_vector 13
+    loader_vector 14
+    loader_vector 15
+.ltorg
 
 .section .bss.boot_tables, "aw", %nobits
 .balign 4096

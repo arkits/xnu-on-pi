@@ -99,8 +99,8 @@ private func writeByte(_ byte: UInt8) {
 private func loaderConsolePutc(_ byte: UInt8)
 @_silgen_name("loader_console_attach")
 private func loaderConsoleAttach(_ physical: UInt64, _ width: UInt32, _ height: UInt32, _ pitch: UInt32)
-@_silgen_name("loader_led")
-private func loaderLED(_ on: Int32)
+@_silgen_name("loader_led_hello")
+private func loaderLEDHello()
 @_silgen_name("loader_led_blink_forever")
 private func loaderLEDBlinkForever(_ periodMS: UInt32) -> Never
 
@@ -1122,7 +1122,7 @@ public func loaderMain(
         // Before anything that can fail: the ACT LED says the loader runs, and the
         // framebuffer shows what it writes from here on (a real Pi has no other output
         // without a serial cable).
-        loaderLED(1)
+        loaderLEDHello()
         let ok = withUnsafeMutableBytes(of: &video) {
             loaderFramebufferInit(UInt32(displayWidth), UInt32(displayHeight), $0.baseAddress!)
         }

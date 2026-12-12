@@ -70,26 +70,52 @@ static inline void mbox_write(unsigned offset, uint32_t value)
     *(volatile uint32_t *)(MBOX_BASE + offset) = value;
 }
 
+static uint64_t ticks_now(void)
+{
+    uint64_t now;
+    __asm__ volatile("isb; mrs %0, cntpct_el0" : "=r"(now));
+    return now;
+}
+
+static uint64_t ticks_per_ms(void)
+{
+    uint64_t freq;
+    __asm__ volatile("mrs %0, cntfrq_el0" : "=r"(freq));
+    return freq ? freq / 1000 : 54000;          /* Pi 4: 54 MHz */
+}
+
+/*
+ * One property-channel call, bounded by a 2 s deadline overall (the old
+ * spin counts could loop forever on a stream of foreign replies). Writes
+ * wait on mailbox 1's status, reads on mailbox 0's, as Linux does.
+ */
+#define MBOX1_STATUS 0x38
+
 static int mbox_call(void)
 {
     uint32_t message = ((uint32_t)(uintptr_t)property | 0xC0000000U) | MBOX_CH_PROP;
-    uint32_t spins = 0;
+    uint64_t deadline = ticks_now() + 2000 * ticks_per_ms();
 
     dcache_clean_invalidate(property, sizeof(property));
 
-    while (mbox_read(MBOX_STATUS) & MBOX_FULL) {
-        if (++spins > MBOX_SPINS) return 0;
+    /* Drop stale replies left from the firmware's own use. */
+    while (!(mbox_read(MBOX_STATUS) & MBOX_EMPTY)) {
+        (void)mbox_read(MBOX_READ);
+        if (ticks_now() > deadline) return 0;
+    }
+    while (mbox_read(MBOX1_STATUS) & MBOX_FULL) {
+        if (ticks_now() > deadline) return 0;
     }
     mbox_write(MBOX_WRITE, message);
     for (;;) {
-        spins = 0;
         while (mbox_read(MBOX_STATUS) & MBOX_EMPTY) {
-            if (++spins > MBOX_SPINS) return 0;
+            if (ticks_now() > deadline) return 0;
         }
         if (mbox_read(MBOX_READ) == message) {
             dcache_clean_invalidate(property, sizeof(property));
             return property[1] == 0x80000000U;
         }
+        if (ticks_now() > deadline) return 0;
     }
 }
 
@@ -163,7 +189,8 @@ uint32_t loader_board_revision(void)
  *
  * The green ACT LED is GPIO 42 on the Pi 4 (active high), driven straight
  * from the GPIO block, no firmware involved:
- *   on            the loader is running
+ *   3 flashes, on the loader started (and is asking for the framebuffer)
+ *   SOS-like: 3 short, 1 long, repeating   the loader took an exception
  *   fast blinks   the firmware refused the framebuffer (loader halted)
  *   slow blinks   the loader stopped on an error (message on the screen)
  * Once the framebuffer is up, everything the loader writes to the UART is
@@ -197,13 +224,24 @@ void loader_led(int on)
 
 static void delay_ms(uint32_t ms)
 {
-    uint64_t freq, start, now;
-    __asm__ volatile("mrs %0, cntfrq_el0" : "=r"(freq));
-    __asm__ volatile("isb; mrs %0, cntpct_el0" : "=r"(start));
-    uint64_t ticks = freq / 1000 * ms;
-    do {
-        __asm__ volatile("isb; mrs %0, cntpct_el0" : "=r"(now));
-    } while (now - start < ticks);
+    uint64_t start = ticks_now(), ticks = ticks_per_ms() * ms;
+    while (ticks_now() - start < ticks) {
+    }
+}
+
+static void blink(int count, uint32_t on_ms, uint32_t off_ms)
+{
+    for (int i = 0; i < count; i++) {
+        loader_led(1); delay_ms(on_ms);
+        loader_led(0); delay_ms(off_ms);
+    }
+}
+
+/* Loader start: three quick flashes, then steady on. */
+void loader_led_hello(void)
+{
+    blink(3, 150, 150);
+    loader_led(1);
 }
 
 void loader_led_blink_forever(uint32_t period_ms)
@@ -249,4 +287,37 @@ void loader_console_putc(uint8_t c)
         dcache_clean_invalidate(px, 32);
     }
     con_col++;
+}
+
+#define UART_DR 0xFE201000UL
+#define UART_FR 0xFE201018UL
+
+static void raw_putc(char c)
+{
+    if (c == '\n') raw_putc('\r');
+    while (*(volatile uint32_t *)UART_FR & (1U << 5)) {
+    }
+    *(volatile uint32_t *)UART_DR = (uint8_t)c;
+    loader_console_putc((uint8_t)c);
+}
+
+static void raw_puts(const char *s) { while (*s) raw_putc(*s++); }
+
+static void raw_hex(uint64_t v)
+{
+    raw_puts("0x");
+    for (int shift = 60; shift >= 0; shift -= 4) raw_putc("0123456789abcdef"[(v >> shift) & 15]);
+}
+
+/* start.S's vectors: any exception in the loader ends here, never returns. */
+void loader_exception(uint64_t esr, uint64_t elr, uint64_t far, uint64_t vector)
+{
+    raw_puts("\nloader: exception, vector "); raw_hex(vector);
+    raw_puts(" ESR "); raw_hex(esr);
+    raw_puts(" ELR "); raw_hex(elr);
+    raw_puts(" FAR "); raw_hex(far); raw_puts("\n");
+    for (;;) {
+        blink(3, 150, 250);
+        blink(1, 800, 1500);
+    }
 }
