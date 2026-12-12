@@ -91,11 +91,22 @@ static uint64_t ticks_per_ms(void)
  */
 #define MBOX1_STATUS 0x38
 
+/*
+ * Bring-up trace on the ACT LED during the framebuffer request: before each
+ * step, N short blinks, a pause, then the LED stays on while the step runs.
+ * If the loader freezes, the last group counted names the step.
+ */
+static int led_trace;
+void loader_led(int on);
+static void led_step(int n);
+
 static int mbox_call(void)
 {
     uint32_t message = ((uint32_t)(uintptr_t)property | 0xC0000000U) | MBOX_CH_PROP;
     uint64_t deadline = ticks_now() + 2000 * ticks_per_ms();
 
+    led_step(1);
+    deadline = ticks_now() + 2000 * ticks_per_ms();
     dcache_clean_invalidate(property, sizeof(property));
 
     /* Drop stale replies left from the firmware's own use. */
@@ -103,15 +114,20 @@ static int mbox_call(void)
         (void)mbox_read(MBOX_READ);
         if (ticks_now() > deadline) return 0;
     }
+    led_step(2);
+    deadline = ticks_now() + 2000 * ticks_per_ms();
     while (mbox_read(MBOX1_STATUS) & MBOX_FULL) {
         if (ticks_now() > deadline) return 0;
     }
+    led_step(3);
+    deadline = ticks_now() + 2000 * ticks_per_ms();
     mbox_write(MBOX_WRITE, message);
     for (;;) {
         while (mbox_read(MBOX_STATUS) & MBOX_EMPTY) {
             if (ticks_now() > deadline) return 0;
         }
         if (mbox_read(MBOX_READ) == message) {
+            led_step(4);
             dcache_clean_invalidate(property, sizeof(property));
             return property[1] == 0x80000000U;
         }
@@ -125,6 +141,7 @@ int loader_framebuffer_init(uint32_t width, uint32_t height,
 {
     unsigned i = 0;
 
+    led_trace = 1;
     property[i++] = 0;                  /* total size, filled below */
     property[i++] = 0;                  /* request */
 
@@ -147,7 +164,9 @@ int loader_framebuffer_init(uint32_t width, uint32_t height,
     property[i++] = 0;                  /* end tag */
     property[0] = i * 4;
 
-    if (!mbox_call()) return 0;
+    int answered = mbox_call();
+    led_trace = 0;
+    if (!answered) return 0;
 
     uint32_t bus = property[allocate + 3];
     uint32_t size = property[allocate + 4];
@@ -161,6 +180,8 @@ int loader_framebuffer_init(uint32_t width, uint32_t height,
     fb->pitch = property[pitch + 3];
     if (fb->depth != 32 || fb->pitch < fb->width * 4) return 0;
 
+    led_trace = 1;
+    led_step(5);
     /* Clear to black so stale VRAM is not shown before XNU draws. */
     volatile uint32_t *pixels = (volatile uint32_t *)(uintptr_t)fb->physical;
     for (uint64_t p = 0; p < (uint64_t)fb->pitch / 4 * fb->height; p++) {
@@ -168,7 +189,10 @@ int loader_framebuffer_init(uint32_t width, uint32_t height,
     }
     /* Push the zeros to DRAM: the scanout reads DRAM, and a dirty line
      * evicted after XNU starts drawing would overwrite its text. */
+    led_step(6);
     dcache_clean_invalidate(pixels, (size_t)fb->pitch * fb->height);
+    led_step(7);
+    led_trace = 0;
     return 1;
 }
 
@@ -238,6 +262,16 @@ static void blink(int count, uint32_t on_ms, uint32_t off_ms)
         loader_led(1); delay_ms(on_ms);
         loader_led(0); delay_ms(off_ms);
     }
+}
+
+static void led_step(int n)
+{
+    if (!led_trace) return;
+    loader_led(0);
+    delay_ms(1000);
+    blink(n, 200, 300);
+    delay_ms(700);
+    loader_led(1);
 }
 
 /* Loader start: five slow blinks (5 s), unlike anything the firmware does;
