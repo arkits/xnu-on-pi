@@ -6,10 +6,16 @@
  * interface (hw/misc/bcm2835_property.c + hw/display/bcm2835_fb.c), and so
  * does the real Pi 4 firmware, which scans the buffer out over HDMI.
  *
- * The loader runs with the MMU and caches off, so the property buffer needs
- * no cache maintenance; the barriers only order the device accesses.
+ * start.S turns the MMU and data cache on before loader_main, and the
+ * VideoCore reads and writes the property buffer straight from DRAM, so the
+ * buffer is cleaned to the point of coherency before each call and
+ * invalidated after the reply. QEMU has no caches and never needed this; a
+ * real Pi 4 does, or the firmware sees a stale buffer and the screen stays on
+ * the rainbow splash. The buffer is handed over by its VideoCore bus address
+ * (0xC0000000 alias), as Linux does on BCM2711.
  */
 #include <stdint.h>
+#include <stddef.h>
 
 #define MBOX_BASE        0xFE00B880UL   /* BCM2711 low-peripheral mode */
 #define MBOX_READ        0x00
@@ -38,7 +44,18 @@ struct loader_framebuffer {
     uint64_t depth;
 };
 
-static volatile uint32_t property[36] __attribute__((aligned(16)));
+/* A whole number of 64-byte cache lines, so nothing else shares them. */
+static volatile uint32_t property[48] __attribute__((aligned(64)));
+
+static void dcache_clean_invalidate(const volatile void *start, size_t length)
+{
+    uintptr_t line = (uintptr_t)start & ~(uintptr_t)63;
+    uintptr_t end = (uintptr_t)start + length;
+    for (; line < end; line += 64) {
+        __asm__ volatile("dc civac, %0" :: "r"(line) : "memory");
+    }
+    __asm__ volatile("dsb sy" ::: "memory");
+}
 
 static inline uint32_t mbox_read(unsigned offset)
 {
@@ -55,8 +72,10 @@ static inline void mbox_write(unsigned offset, uint32_t value)
 
 static int mbox_call(void)
 {
-    uint32_t message = (uint32_t)(uintptr_t)property | MBOX_CH_PROP;
+    uint32_t message = ((uint32_t)(uintptr_t)property | 0xC0000000U) | MBOX_CH_PROP;
     uint32_t spins = 0;
+
+    dcache_clean_invalidate(property, sizeof(property));
 
     while (mbox_read(MBOX_STATUS) & MBOX_FULL) {
         if (++spins > MBOX_SPINS) return 0;
@@ -68,6 +87,7 @@ static int mbox_call(void)
             if (++spins > MBOX_SPINS) return 0;
         }
         if (mbox_read(MBOX_READ) == message) {
+            dcache_clean_invalidate(property, sizeof(property));
             return property[1] == 0x80000000U;
         }
     }
@@ -120,6 +140,9 @@ int loader_framebuffer_init(uint32_t width, uint32_t height,
     for (uint64_t p = 0; p < (uint64_t)fb->pitch / 4 * fb->height; p++) {
         pixels[p] = 0;
     }
+    /* Push the zeros to DRAM: the scanout reads DRAM, and a dirty line
+     * evicted after XNU starts drawing would overwrite its text. */
+    dcache_clean_invalidate(pixels, (size_t)fb->pitch * fb->height);
     return 1;
 }
 

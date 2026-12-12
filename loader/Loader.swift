@@ -1105,7 +1105,7 @@ public func loaderMain(
         VolatileMappedRegister<UInt32>(unsafeBitPattern: uartBase + 0x44).store(0x7ff)
         control.store(control.load() | 0x301)
     }
-    write(pi5 ? "BCM2712 Pi 5 loader\n" : "BCM2711 QEMU Pi 4 loader\n")
+    write(pi5 ? "BCM2712 Pi 5 loader\n" : "BCM2711 Pi 4 loader\n")
 #if LOADER_DIAGNOSTIC
     write("Firmware entry EL: "); writeHex(firmwareEL)
     write("; loader running at EL1 with identity MMU\n")
