@@ -12,6 +12,34 @@ _start:
     and x3, x3, #0xff
     cbnz x3, .Lpi4_secondary
 #endif
+#if !BCM2712
+    // A real Pi 4's firmware stub holds CPUs 1-3 itself, at EL2, polling the
+    // spin table (0xd8 + 8 * core). XNU's reset vector runs only at EL1, so
+    // move them into .Lpi4_secondary first: it clears its slot on arrival
+    // (the sign it is there) and later takes XNU's release through .Lto_el1.
+    // (QEMU starts every core here already; a core in .Lpi4_secondary sent to
+    // _start comes straight back to it.) MMU and caches are off on all sides.
+    adr x5, _start
+    mov x6, #1
+5:
+    mov x7, #0xd8
+    add x7, x7, x6, lsl #3
+    str x5, [x7]
+    dsb sy
+    sev
+    movz x8, #0x40, lsl #16      // ~4M polls: a core that never comes is left
+6:
+    ldr x9, [x7]
+    cbz x9, 7f
+    subs x8, x8, #1
+    b.ne 6b
+    str xzr, [x7]
+    dsb sy
+7:
+    add x6, x6, #1
+    cmp x6, #4
+    b.lo 5b
+#endif
     mov x20, x0                  // Firmware FDT, preserved across EL transition.
     mrs x21, CurrentEL
     adr x9, .Lprimary_el1
@@ -21,6 +49,8 @@ _start:
 .Lpi4_secondary:
     mov x4, #0xd8
     add x4, x4, x3, lsl #3
+    str xzr, [x4]                // here: the primary waits for this
+    dsb sy
 1:
     ldar x9, [x4]
     cbnz x9, .Lto_el1
