@@ -96,6 +96,9 @@ static uint64_t ticks_per_ms(void)
  * step, N short blinks, a pause, then the LED stays on while the step runs.
  * If the loader freezes, the last group counted names the step.
  */
+#ifndef LOADER_LED_TRACE
+#define LOADER_LED_TRACE 0
+#endif
 static int led_trace;
 void loader_led(int on);
 static void led_step(int n);
@@ -141,7 +144,7 @@ int loader_framebuffer_init(uint32_t width, uint32_t height,
 {
     unsigned i = 0;
 
-    led_trace = 1;
+    led_trace = LOADER_LED_TRACE;
     property[i++] = 0;                  /* total size, filled below */
     property[i++] = 0;                  /* request */
 
@@ -180,12 +183,12 @@ int loader_framebuffer_init(uint32_t width, uint32_t height,
     fb->pitch = property[pitch + 3];
     if (fb->depth != 32 || fb->pitch < fb->width * 4) return 0;
 
-    led_trace = 1;
+    led_trace = LOADER_LED_TRACE;
     led_step(5);
     /* Clear to black so stale VRAM is not shown before XNU draws. */
     volatile uint32_t *pixels = (volatile uint32_t *)(uintptr_t)fb->physical;
     for (uint64_t p = 0; p < (uint64_t)fb->pitch / 4 * fb->height; p++) {
-        pixels[p] = 0;
+        pixels[p] = 0xFF000000U;     /* opaque black */
     }
     /* Push the zeros to DRAM: the scanout reads DRAM, and a dirty line
      * evicted after XNU starts drawing would overwrite its text. */
@@ -213,7 +216,7 @@ uint32_t loader_board_revision(void)
  *
  * The green ACT LED is GPIO 42 on the Pi 4 (active high), driven straight
  * from the GPIO block, no firmware involved:
- *   5 slow blinks            the loader started
+ *   5 quick even blinks      the loader started
  *   then off                 asking the firmware for the framebuffer
  *   then steady on           framebuffer up; the loader is working
  *   then off again           the loader handed over to XNU
@@ -230,8 +233,9 @@ uint32_t loader_board_revision(void)
 #define GPSET1      0x20
 #define GPCLR1      0x2C
 #define ACT_LED_BIT (42 - 32)
-#define CON_FG      0x00FFFFFFU
-#define CON_BG      0x00102850U
+/* Opaque: the Pi 4 HVS honours the top byte as alpha (QEMU ignores it). */
+#define CON_FG      0xFFFFFFFFU
+#define CON_BG      0xFF102850U
 
 static volatile uint32_t *con_pixels;
 static uint32_t con_stride, con_cols, con_rows, con_col, con_row;
@@ -274,11 +278,11 @@ static void led_step(int n)
     loader_led(1);
 }
 
-/* Loader start: five slow blinks (5 s), unlike anything the firmware does;
+/* Loader start: five quick blinks (1.5 s), evenly spaced;
  * then off while the framebuffer is requested. */
 void loader_led_hello(void)
 {
-    blink(5, 500, 500);
+    blink(5, 150, 150);
     loader_led(0);
 }
 
