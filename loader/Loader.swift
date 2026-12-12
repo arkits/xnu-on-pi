@@ -101,6 +101,10 @@ private func loaderConsolePutc(_ byte: UInt8)
 private func loaderConsoleAttach(_ physical: UInt64, _ width: UInt32, _ height: UInt32, _ pitch: UInt32)
 @_silgen_name("loader_led_hello")
 private func loaderLEDHello()
+@_silgen_name("loader_led")
+private func loaderLED(_ on: Int32)
+@_silgen_name("loader_led_error_forever")
+private func loaderLEDErrorForever() -> Never
 @_silgen_name("loader_led_blink_forever")
 private func loaderLEDBlinkForever(_ periodMS: UInt32) -> Never
 
@@ -128,7 +132,7 @@ func firmwareFail(_ message: StaticString) -> Never {
     write("\n")
 
     // Nowhere to return to: blink the ACT LED slowly (Pi 4) or spin.
-    if !pi5 { loaderLEDBlinkForever(1000) }
+    if !pi5 { loaderLEDErrorForever() }
     while true {
     }
 }
@@ -1128,6 +1132,7 @@ public func loaderMain(
         }
         if ok == 1 {
             loaderConsoleAttach(video.0, UInt32(video.2), UInt32(video.3), UInt32(video.4))
+            loaderLED(1)
         } else {
             video = (0, 0, 0, 0, 0, 0)
             write("Framebuffer: firmware refused\n")
@@ -1286,6 +1291,7 @@ public func loaderMain(
     )
 
     write("Entering XNU at EL1.\n")
+    if !pi5 { loaderLED(0) }
 
     enterXNU(
         UInt(kernel.entry),

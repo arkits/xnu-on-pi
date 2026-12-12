@@ -189,10 +189,13 @@ uint32_t loader_board_revision(void)
  *
  * The green ACT LED is GPIO 42 on the Pi 4 (active high), driven straight
  * from the GPIO block, no firmware involved:
- *   3 flashes, on the loader started (and is asking for the framebuffer)
- *   SOS-like: 3 short, 1 long, repeating   the loader took an exception
- *   fast blinks   the firmware refused the framebuffer (loader halted)
- *   slow blinks   the loader stopped on an error (message on the screen)
+ *   5 slow blinks            the loader started
+ *   then off                 asking the firmware for the framebuffer
+ *   then steady on           framebuffer up; the loader is working
+ *   then off again           the loader handed over to XNU
+ *   fast blinking            the firmware refused the framebuffer (halted)
+ *   double blinks            a loader error (message on the screen)
+ *   3 short + 1 long         the loader took an exception
  * Once the framebuffer is up, everything the loader writes to the UART is
  * also drawn on it, in white on dark blue, with XNU's 8x16 ISO font.
  */
@@ -237,11 +240,21 @@ static void blink(int count, uint32_t on_ms, uint32_t off_ms)
     }
 }
 
-/* Loader start: three quick flashes, then steady on. */
+/* Loader start: five slow blinks (5 s), unlike anything the firmware does;
+ * then off while the framebuffer is requested. */
 void loader_led_hello(void)
 {
-    blink(3, 150, 150);
-    loader_led(1);
+    blink(5, 500, 500);
+    loader_led(0);
+}
+
+/* A loader error: double blinks, repeating. */
+void loader_led_error_forever(void)
+{
+    for (;;) {
+        blink(2, 150, 150);
+        delay_ms(1200);
+    }
 }
 
 void loader_led_blink_forever(uint32_t period_ms)
