@@ -768,7 +768,7 @@ private func buildAppleDeviceTree(
     tree.stringProperty("name", "device-tree")
     tree.identityRecords(0)
 
-    tree.node(properties: 8 + chosenIdentity, children: chosenIdentity > 0 ? 2 : 1)
+    tree.node(properties: 9 + chosenIdentity, children: chosenIdentity > 0 ? 2 : 1)
     tree.stringProperty("name", "chosen")
     // NVRAM image, chip identity... (tools/mkidentity-tv.py): what iBoot would report.
     tree.identityRecords(2)
@@ -776,6 +776,8 @@ private func buildAppleDeviceTree(
     // point; each swap is scaled to the mailbox framebuffer.
     tree.uint32PairProperty("display-size", UInt32(tvDisplayWidth), UInt32(tvDisplayHeight))
     tree.uint32Property("display-scale", 1)
+    // The pages of the mailbox framebuffer, for the kernel to flip between.
+    tree.uint32Property("framebuffer-pages", framebufferPages)
     tree.uint32Property("embedded-panic-log-size", 0x80000)
     tree.uint64Property("dram-base", loaderPhysicalBase)
     tree.uint64Property(
@@ -1043,9 +1045,13 @@ private func buildBootArgs(
 private var reservedHoleBase: UInt64 = 0
 private var reservedHoleSize: UInt64 = 0
 
-/// The mailbox framebuffer (the panel): 720p.
-private let displayWidth = 1280
-private let displayHeight = 720
+/// The mailbox framebuffer (the panel): 1080p, the size tvOS draws at, so that a frame is copied
+/// as it is; the firmware's scaler stretches it to the screen's mode (config.txt). Three pages of
+/// it, for the kernel to flip between (Framebuffer.c).
+private let displayWidth = 1920
+private let displayHeight = 1080
+private let displayPages: UInt32 = 3
+private var framebufferPages: UInt32 = 1
 /// What tvOS is told the display is: 1080p, the size tvOS renders its interface at. With a smaller
 /// display CoreAnimation scales each frame with the hardware scaler, which the Pi does not have, and
 /// cancels every swap; MiniIOMobileFramebuffer scales to the real framebuffer instead.
@@ -1069,7 +1075,7 @@ typealias LoaderFramebuffer = (UInt64, UInt64, UInt64, UInt64, UInt64, UInt64)
 @_silgen_name("loader_board_revision")
 private func loaderBoardRevision() -> UInt32
 @_silgen_name("loader_framebuffer_init")
-private func loaderFramebufferInit(_ width: UInt32, _ height: UInt32,
+private func loaderFramebufferInit(_ width: UInt32, _ height: UInt32, _ pages: UInt32,
     _ framebuffer: UnsafeMutableRawPointer) -> Int32
 
 @_silgen_name("psci_version")
@@ -1133,9 +1139,10 @@ public func loaderMain(
         // without a serial cable).
         loaderLEDHello()
         let ok = withUnsafeMutableBytes(of: &video) {
-            loaderFramebufferInit(UInt32(displayWidth), UInt32(displayHeight), $0.baseAddress!)
+            loaderFramebufferInit(UInt32(displayWidth), UInt32(displayHeight), displayPages, $0.baseAddress!)
         }
-        if ok == 1 {
+        if ok >= 1 {
+            framebufferPages = UInt32(ok)
             loaderConsoleAttach(video.0, UInt32(video.2), UInt32(video.3), UInt32(video.4))
             loaderLED(1)
         } else {
@@ -1199,7 +1206,10 @@ public func loaderMain(
                 physicalMemorySize = video.0 & ~(kernelPageSize - 1)
             }
             write("Framebuffer: "); writeHex(video.0)
-            write(" pitch "); writeHex(video.4); write("\n")
+            write(" pitch "); writeHex(video.4)
+            write(" size "); writeHex(video.1)
+            write(", "); writeHex(video.2); write(" x "); writeHex(video.3)
+            write(", pages "); writeHex(UInt64(framebufferPages)); write("\n")
         }
     }
 #if LOADER_DIAGNOSTIC

@@ -138,8 +138,29 @@ static int mbox_call(void)
     }
 }
 
-/* Returns 1 and fills *fb on success, 0 if the firmware refused. */
-int loader_framebuffer_init(uint32_t width, uint32_t height,
+/*
+ * Returns the number of pages and fills *fb on success, 0 if the firmware refused.
+ * PAGES screens one under the other are asked for (a "virtual" framebuffer that tall, of
+ * which the firmware shows the part at the "virtual offset": the first). The kernel draws a
+ * frame into a page that is not shown and has the firmware show that one
+ * (MiniIOMobileFramebuffer). If the firmware gives no such framebuffer, fewer pages are asked for.
+ */
+static int framebuffer_init(uint32_t width, uint32_t height, uint32_t pages,
+    struct loader_framebuffer *fb);
+
+int loader_framebuffer_init(uint32_t width, uint32_t height, uint32_t pages,
+    struct loader_framebuffer *fb)
+{
+    /* (as many as it gives: QEMU's model of the firmware stops at 2560 rows, two pages of 1080) */
+    for (; pages > 1; pages--) {
+        int got = framebuffer_init(width, height, pages, fb);
+
+        if (got != 0) return got;
+    }
+    return framebuffer_init(width, height, 1, fb);
+}
+
+static int framebuffer_init(uint32_t width, uint32_t height, uint32_t pages,
     struct loader_framebuffer *fb)
 {
     unsigned i = 0;
@@ -151,7 +172,7 @@ int loader_framebuffer_init(uint32_t width, uint32_t height,
     property[i++] = TAG_SET_PHYS_WH;  property[i++] = 8; property[i++] = 0;
     property[i++] = width;            property[i++] = height;
     property[i++] = TAG_SET_VIRT_WH;  property[i++] = 8; property[i++] = 0;
-    property[i++] = width;            property[i++] = height;
+    property[i++] = width;            property[i++] = height * pages;
     property[i++] = TAG_SET_VOFFSET;  property[i++] = 8; property[i++] = 0;
     property[i++] = 0;                property[i++] = 0;
     property[i++] = TAG_SET_DEPTH;    property[i++] = 4; property[i++] = 0;
@@ -182,21 +203,26 @@ int loader_framebuffer_init(uint32_t width, uint32_t height,
     fb->depth = property[20];
     fb->pitch = property[pitch + 3];
     if (fb->depth != 32 || fb->pitch < fb->width * 4) return 0;
+    /* every page asked for must be there: as wide and as tall as said, and in the memory given */
+    if (property[10] != width || property[11] != height * pages ||
+        (uint64_t)fb->pitch * fb->height * pages > size) {
+        if (pages > 1) return 0;
+    }
 
     led_trace = LOADER_LED_TRACE;
     led_step(5);
     /* Clear to black so stale VRAM is not shown before XNU draws. */
     volatile uint32_t *pixels = (volatile uint32_t *)(uintptr_t)fb->physical;
-    for (uint64_t p = 0; p < (uint64_t)fb->pitch / 4 * fb->height; p++) {
+    for (uint64_t p = 0; p < (uint64_t)fb->pitch / 4 * fb->height * pages; p++) {
         pixels[p] = 0xFF000000U;     /* opaque black */
     }
     /* Push the zeros to DRAM: the scanout reads DRAM, and a dirty line
      * evicted after XNU starts drawing would overwrite its text. */
     led_step(6);
-    dcache_clean_invalidate(pixels, (size_t)fb->pitch * fb->height);
+    dcache_clean_invalidate(pixels, (size_t)fb->pitch * fb->height * pages);
     led_step(7);
     led_trace = 0;
-    return 1;
+    return (int)pages;
 }
 
 /* Board revision (tag 0x00010002); 0 if the firmware does not answer. */
