@@ -740,6 +740,7 @@ private func writeCPUNode(
 
 private func buildAppleDeviceTree(
     at address: UInt64,
+    singleCore: Bool,
     counterFrequency: UInt32,
     uartINTID: UInt32,
     rootAddress: UInt64,
@@ -802,21 +803,24 @@ private func buildAppleDeviceTree(
         tree.stringProperty("name", "manifest-properties")
     }
 
-    tree.node(properties: 1, children: 4)
+    // Limit the device tree itself so IOKit and the scheduler see the same CPUs.
+    tree.node(properties: 1, children: singleCore ? 1 : 4)
     tree.stringProperty("name", "cpus")
 
     writeCPUNode(&tree, name: "cpu0", state: "running", physicalID: 0,
         startupAddress: pi5 ? secondaryEntryAddress : 0xd8,
         counterFrequency: counterFrequency)
-    writeCPUNode(&tree, name: "cpu1", state: "halted", physicalID: pi5 ? 1 << 8 : 1,
-        startupAddress: pi5 ? secondaryEntryAddress : 0xe0,
-        counterFrequency: counterFrequency)
-    writeCPUNode(&tree, name: "cpu2", state: "halted", physicalID: pi5 ? 2 << 8 : 2,
-        startupAddress: pi5 ? secondaryEntryAddress : 0xe8,
-        counterFrequency: counterFrequency)
-    writeCPUNode(&tree, name: "cpu3", state: "halted", physicalID: pi5 ? 3 << 8 : 3,
-        startupAddress: pi5 ? secondaryEntryAddress : 0xf0,
-        counterFrequency: counterFrequency)
+    if !singleCore {
+        writeCPUNode(&tree, name: "cpu1", state: "halted", physicalID: pi5 ? 1 << 8 : 1,
+            startupAddress: pi5 ? secondaryEntryAddress : 0xe0,
+            counterFrequency: counterFrequency)
+        writeCPUNode(&tree, name: "cpu2", state: "halted", physicalID: pi5 ? 2 << 8 : 2,
+            startupAddress: pi5 ? secondaryEntryAddress : 0xe8,
+            counterFrequency: counterFrequency)
+        writeCPUNode(&tree, name: "cpu3", state: "halted", physicalID: pi5 ? 3 << 8 : 3,
+            startupAddress: pi5 ? secondaryEntryAddress : 0xf0,
+            counterFrequency: counterFrequency)
+    }
 
     tree.node(properties: 3, children: pi5 ? 2 : 3)
     tree.stringProperty("name", "arm-io")
@@ -1111,7 +1115,8 @@ public func loaderMain(
     _ counterFrequency: UInt64,
     _ rootImage: UnsafeRawPointer,
     _ rootImageSize: UInt,
-    _ firmwareEL: UInt64
+    _ firmwareEL: UInt64,
+    _ readyMask: UInt64
 ) {
     if pi5 {
         // Keep the firmware's 115200 8N1 divisor/line setup, enable receive as
@@ -1255,8 +1260,21 @@ public func loaderMain(
         firmwareFail("no room for the Apple device tree")
     }
 
+    // A partial spin-table handoff cannot safely start all four CPUs. Keep
+    // the topology contiguous and boot on CPU 0 instead of waiting for an AP.
+#if PI4_SINGLE_CORE
+    let singleCore = true
+#else
+    let singleCore = !pi5 && readyMask != 0xf
+#endif
+    if !pi5 {
+        write("Pi 4: loader CPU mask "); writeHex(readyMask)
+        if singleCore { write(", XNU on CPU 0 only\n") }
+        else { write(", XNU on 4 CPUs\n") }
+    }
     let deviceTreeLength = buildAppleDeviceTree(
         at: deviceTreeAddress,
+        singleCore: singleCore,
         counterFrequency: UInt32(counterFrequency),
         uartINTID: firmware.uartINTID,
         rootAddress: rootAddress,

@@ -19,6 +19,7 @@ _start:
     // (the sign it is there) and later takes XNU's release through .Lto_el1.
     // (QEMU starts every core here already; a core in .Lpi4_secondary sent to
     // _start comes straight back to it.) MMU and caches are off on all sides.
+    mov x22, #1                  // CPU 0 plus each acknowledged secondary
     adr x5, _start
     mov x6, #1
 5:
@@ -30,11 +31,16 @@ _start:
     movz x8, #0x40, lsl #16      // ~4M polls: a core that never comes is left
 6:
     ldr x9, [x7]
-    cbz x9, 7f
+    cbz x9, .Lpi4_ack
     subs x8, x8, #1
     b.ne 6b
     str xzr, [x7]
     dsb sy
+    b 7f
+.Lpi4_ack:
+    mov x9, #1
+    lsl x9, x9, x6
+    orr x22, x22, x9
 7:
     add x6, x6, #1
     cmp x6, #4
@@ -87,6 +93,13 @@ psci_secondary_entry_address:
 1:
     mov x11, #(1 << 31)          // HCR_EL2.RW; no virtualization or SMC trap.
     msr hcr_el2, x11
+#if !BCM2712
+    // Present the same CPU identity to the EL1 reset vector as to the stub.
+    mrs x11, midr_el1
+    msr vpidr_el2, x11
+    mrs x11, mpidr_el1
+    msr vmpidr_el2, x11
+#endif
     mov x11, #3
     msr cnthctl_el2, x11
     msr cntvoff_el2, xzr
@@ -161,6 +174,11 @@ psci_secondary_entry_address:
     ldr x5, =__root_image_end
     sub x5, x5, x4
     lsr x6, x21, #2             // Actual firmware entry EL, for diagnostics.
+#if BCM2712
+    mov x7, #0                   // PSCI, no spin table
+#else
+    mov x7, x22
+#endif
     bl loader_main
 .Lpark:
     wfe

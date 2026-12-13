@@ -56,6 +56,15 @@ endif
 SWIFTFLAGS += -D TEST_ENTROPY
 endif
 
+# Keep the firmware spin loops intact but publish only CPU 0 to XNU.
+PI4_SINGLE_CORE ?= 0
+ifeq ($(PI4_SINGLE_CORE),1)
+ifneq ($(BOARD),bcm2711)
+$(error PI4_SINGLE_CORE requires BOARD=bcm2711)
+endif
+SWIFTFLAGS += -D PI4_SINGLE_CORE
+endif
+
 # Opt-in kernel console gate. Flag changes invalidate Loader.o automatically.
 IRQ_TEST ?= 0
 ABI_TEST ?= 0
