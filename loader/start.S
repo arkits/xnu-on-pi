@@ -104,6 +104,10 @@ psci_secondary_entry_address:
     msr cnthctl_el2, x11
     msr cntvoff_el2, xzr
     msr cptr_el2, xzr
+    // MDCR_EL2 resets UNKNOWN: give EL1 every PMU counter (HPMN = PMCR_EL0.N) and trap no debug/PMU access.
+    mrs x11, pmcr_el0
+    ubfx x11, x11, #11, #5
+    msr mdcr_el2, x11
     ldr x11, =0x30d00800         // SCTLR_EL1 RES1 bits, MMU/caches off.
     msr sctlr_el1, x11
     mov x11, #0x3c5
