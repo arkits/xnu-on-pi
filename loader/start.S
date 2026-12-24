@@ -117,7 +117,7 @@ psci_secondary_entry_address:
     eret
 
 .Lprimary_el1:
-    // Catch the loader's own exceptions: report and blink, never hang silently.
+    // Catch the loader's own exceptions: report them, never hang silently.
     adr x1, loader_vectors
     msr vbar_el1, x1
     isb

@@ -20,11 +20,11 @@
 #define MBOX_BASE        0xFE00B880UL   /* BCM2711 low-peripheral mode */
 #define MBOX_READ        0x00
 #define MBOX_STATUS      0x18
+#define MBOX1_STATUS     0x38
 #define MBOX_WRITE       0x20
 #define MBOX_FULL        0x80000000U
 #define MBOX_EMPTY       0x40000000U
 #define MBOX_CH_PROP     8
-#define MBOX_SPINS       10000000U
 
 #define TAG_ALLOCATE     0x00040001U
 #define TAG_GET_PITCH    0x00040008U
@@ -46,6 +46,10 @@ struct loader_framebuffer {
 
 /* A whole number of 64-byte cache lines, so nothing else shares them. */
 static volatile uint32_t property[48] __attribute__((aligned(64)));
+
+/* The screen, for loader_console_putc(). */
+static volatile uint32_t *con_pixels;
+static uint32_t con_stride, con_cols, con_rows, con_col, con_row;
 
 static void dcache_clean_invalidate(const volatile void *start, size_t length)
 {
@@ -85,31 +89,14 @@ static uint64_t ticks_per_ms(void)
 }
 
 /*
- * One property-channel call, bounded by a 2 s deadline overall (the old
- * spin counts could loop forever on a stream of foreign replies). Writes
- * wait on mailbox 1's status, reads on mailbox 0's, as Linux does.
+ * One property-channel call, within 2 s overall. Writes wait on mailbox 1's
+ * status, reads on mailbox 0's, as Linux does.
  */
-#define MBOX1_STATUS 0x38
-
-/*
- * Bring-up trace on the ACT LED during the framebuffer request: before each
- * step, N short blinks, a pause, then the LED stays on while the step runs.
- * If the loader freezes, the last group counted names the step.
- */
-#ifndef LOADER_LED_TRACE
-#define LOADER_LED_TRACE 0
-#endif
-static int led_trace;
-void loader_led(int on);
-static void led_step(int n);
-
 static int mbox_call(void)
 {
     uint32_t message = ((uint32_t)(uintptr_t)property | 0xC0000000U) | MBOX_CH_PROP;
     uint64_t deadline = ticks_now() + 2000 * ticks_per_ms();
 
-    led_step(1);
-    deadline = ticks_now() + 2000 * ticks_per_ms();
     dcache_clean_invalidate(property, sizeof(property));
 
     /* Drop stale replies left from the firmware's own use. */
@@ -117,20 +104,15 @@ static int mbox_call(void)
         (void)mbox_read(MBOX_READ);
         if (ticks_now() > deadline) return 0;
     }
-    led_step(2);
-    deadline = ticks_now() + 2000 * ticks_per_ms();
     while (mbox_read(MBOX1_STATUS) & MBOX_FULL) {
         if (ticks_now() > deadline) return 0;
     }
-    led_step(3);
-    deadline = ticks_now() + 2000 * ticks_per_ms();
     mbox_write(MBOX_WRITE, message);
     for (;;) {
         while (mbox_read(MBOX_STATUS) & MBOX_EMPTY) {
             if (ticks_now() > deadline) return 0;
         }
         if (mbox_read(MBOX_READ) == message) {
-            led_step(4);
             dcache_clean_invalidate(property, sizeof(property));
             return property[1] == 0x80000000U;
         }
@@ -165,7 +147,6 @@ static int framebuffer_init(uint32_t width, uint32_t height, uint32_t pages,
 {
     unsigned i = 0;
 
-    led_trace = LOADER_LED_TRACE;
     property[i++] = 0;                  /* total size, filled below */
     property[i++] = 0;                  /* request */
 
@@ -188,9 +169,7 @@ static int framebuffer_init(uint32_t width, uint32_t height, uint32_t pages,
     property[i++] = 0;                  /* end tag */
     property[0] = i * 4;
 
-    int answered = mbox_call();
-    led_trace = 0;
-    if (!answered) return 0;
+    if (!mbox_call()) return 0;
 
     uint32_t bus = property[allocate + 3];
     uint32_t size = property[allocate + 4];
@@ -209,8 +188,6 @@ static int framebuffer_init(uint32_t width, uint32_t height, uint32_t pages,
         if (pages > 1) return 0;
     }
 
-    led_trace = LOADER_LED_TRACE;
-    led_step(5);
     /* Clear to black so stale VRAM is not shown before XNU draws. */
     volatile uint32_t *pixels = (volatile uint32_t *)(uintptr_t)fb->physical;
     for (uint64_t p = 0; p < (uint64_t)fb->pitch / 4 * fb->height * pages; p++) {
@@ -218,10 +195,11 @@ static int framebuffer_init(uint32_t width, uint32_t height, uint32_t pages,
     }
     /* Push the zeros to DRAM: the scanout reads DRAM, and a dirty line
      * evicted after XNU starts drawing would overwrite its text. */
-    led_step(6);
     dcache_clean_invalidate(pixels, (size_t)fb->pitch * fb->height * pages);
-    led_step(7);
-    led_trace = 0;
+    con_pixels = pixels;
+    con_stride = (uint32_t)(fb->pitch / 4);
+    con_cols = (uint32_t)(fb->width / 8);
+    con_rows = (uint32_t)(fb->height / 16);
     return (int)pages;
 }
 
@@ -238,163 +216,42 @@ uint32_t loader_board_revision(void)
 }
 
 /*
- * Boot diagnostics a real Pi 4 can show without a serial cable.
- *
- * The green ACT LED is GPIO 42 on the Pi 4 (active high), driven straight
- * from the GPIO block, no firmware involved:
- *   5 quick even blinks      the loader started
- *   then off                 asking the firmware for the framebuffer
- *   then steady on           framebuffer up; the loader is working
- *   then off again           the loader handed over to XNU
- *   fast blinking            the firmware refused the framebuffer (halted)
- *   double blinks            a loader error (message on the screen)
- *   3 short + 1 long         the loader took an exception
- * Once the framebuffer is up, everything the loader writes to the UART is
- * also drawn on it, in white on dark blue, with XNU's 8x16 ISO font.
+ * When the loader fails (an error of its own, or an exception): its message goes
+ * to the UART and, through here, to the screen in XNU's 8x16 font; then the
+ * green ACT LED blinks for good, the only sign left if there is no framebuffer.
+ * A boot that goes well shows none of this.
  */
 #include "../xnu/osfmk/console/iso_font.c"
 
+void loader_console_putc(uint8_t c)
+{
+    if (c == '\r') { con_col = 0; return; }
+    if (c == '\n' || con_col >= con_cols) { con_col = 0; con_row++; }
+    if (c == '\n' || con_row >= con_rows) return;      /* (no screen: no rows) */
+    volatile uint32_t *px = con_pixels + (uint64_t)con_row * 16 * con_stride + con_col++ * 8;
+    for (int y = 0; y < 16; y++, px += con_stride) {
+        /* opaque: the Pi 4 HVS honours the top byte as alpha (QEMU ignores it) */
+        for (int x = 0; x < 8; x++) px[x] = (iso_font[c * 16 + y] >> x) & 1 ? 0xFFFFFFFFU : 0xFF000000U;
+        dcache_clean_invalidate(px, 32);
+    }
+}
+
+#if !BCM2712
+/* The Pi 4's ACT LED is GPIO 42, active high. */
 #define GPIO_BASE   0xFE200000UL
 #define GPFSEL4     0x10
 #define GPSET1      0x20
 #define GPCLR1      0x2C
-#define ACT_LED_BIT (42 - 32)
-/* Opaque: the Pi 4 HVS honours the top byte as alpha (QEMU ignores it). */
-#define CON_FG      0xFFFFFFFFU
-#define CON_BG      0xFF102850U
 
-static volatile uint32_t *con_pixels;
-static uint32_t con_stride, con_cols, con_rows, con_col, con_row;
-
-void loader_led(int on)
+void loader_led_blink_forever(void)
 {
-#if !BCM2712
     volatile uint32_t *gpio = (volatile uint32_t *)GPIO_BASE;
-    uint32_t sel = gpio[GPFSEL4 / 4];
-    sel = (sel & ~(7U << 6)) | (1U << 6);       /* GPIO 42: output */
-    gpio[GPFSEL4 / 4] = sel;
-    gpio[(on ? GPSET1 : GPCLR1) / 4] = 1U << ACT_LED_BIT;
-#else
-    (void)on;
+    gpio[GPFSEL4 / 4] = (gpio[GPFSEL4 / 4] & ~(7U << 6)) | (1U << 6);      /* output */
+    for (int on = 1;; on = !on) {
+        uint64_t start = ticks_now();
+        gpio[(on ? GPSET1 : GPCLR1) / 4] = 1U << (42 - 32);
+        while (ticks_now() - start < 250 * ticks_per_ms()) {
+        }
+    }
+}
 #endif
-}
-
-static void delay_ms(uint32_t ms)
-{
-    uint64_t start = ticks_now(), ticks = ticks_per_ms() * ms;
-    while (ticks_now() - start < ticks) {
-    }
-}
-
-static void blink(int count, uint32_t on_ms, uint32_t off_ms)
-{
-    for (int i = 0; i < count; i++) {
-        loader_led(1); delay_ms(on_ms);
-        loader_led(0); delay_ms(off_ms);
-    }
-}
-
-static void led_step(int n)
-{
-    if (!led_trace) return;
-    loader_led(0);
-    delay_ms(1000);
-    blink(n, 200, 300);
-    delay_ms(700);
-    loader_led(1);
-}
-
-/* Loader start: five quick blinks (1.5 s), evenly spaced;
- * then off while the framebuffer is requested. */
-void loader_led_hello(void)
-{
-    blink(5, 150, 150);
-    loader_led(0);
-}
-
-/* A loader error: double blinks, repeating. */
-void loader_led_error_forever(void)
-{
-    for (;;) {
-        blink(2, 150, 150);
-        delay_ms(1200);
-    }
-}
-
-void loader_led_blink_forever(uint32_t period_ms)
-{
-    for (;;) {
-        loader_led(1); delay_ms(period_ms / 2);
-        loader_led(0); delay_ms(period_ms / 2);
-    }
-}
-
-static void con_fill_row(uint32_t row)
-{
-    volatile uint32_t *line = con_pixels + (uint64_t)row * 16 * con_stride;
-    for (uint64_t p = 0; p < (uint64_t)16 * con_stride; p++) line[p] = CON_BG;
-    dcache_clean_invalidate(line, (size_t)16 * con_stride * 4);
-}
-
-void loader_console_attach(uint64_t physical, uint32_t width, uint32_t height, uint32_t pitch)
-{
-    con_pixels = (volatile uint32_t *)(uintptr_t)physical;
-    con_stride = pitch / 4;
-    con_cols = width / 8;
-    con_rows = height / 16;
-    con_col = con_row = 0;
-    for (uint32_t r = 0; r < con_rows; r++) con_fill_row(r);
-}
-
-void loader_console_putc(uint8_t c)
-{
-    if (!con_pixels) return;
-    if (c == '\r') { con_col = 0; return; }
-    if (c == '\n' || con_col >= con_cols) {
-        con_col = 0;
-        con_row = (con_row + 1) % con_rows;
-        con_fill_row(con_row);              /* wrap to the top, clearing as it goes */
-        if (c == '\n') return;
-    }
-    const unsigned char *glyph = &iso_font[c * 16];
-    volatile uint32_t *cell = con_pixels + (uint64_t)con_row * 16 * con_stride + con_col * 8;
-    for (int y = 0; y < 16; y++) {
-        volatile uint32_t *px = cell + (uint64_t)y * con_stride;
-        for (int x = 0; x < 8; x++) px[x] = (glyph[y] >> x) & 1 ? CON_FG : CON_BG;
-        dcache_clean_invalidate(px, 32);
-    }
-    con_col++;
-}
-
-#define UART_DR 0xFE201000UL
-#define UART_FR 0xFE201018UL
-
-static void raw_putc(char c)
-{
-    if (c == '\n') raw_putc('\r');
-    while (*(volatile uint32_t *)UART_FR & (1U << 5)) {
-    }
-    *(volatile uint32_t *)UART_DR = (uint8_t)c;
-    loader_console_putc((uint8_t)c);
-}
-
-static void raw_puts(const char *s) { while (*s) raw_putc(*s++); }
-
-static void raw_hex(uint64_t v)
-{
-    raw_puts("0x");
-    for (int shift = 60; shift >= 0; shift -= 4) raw_putc("0123456789abcdef"[(v >> shift) & 15]);
-}
-
-/* start.S's vectors: any exception in the loader ends here, never returns. */
-void loader_exception(uint64_t esr, uint64_t elr, uint64_t far, uint64_t vector)
-{
-    raw_puts("\nloader: exception, vector "); raw_hex(vector);
-    raw_puts(" ESR "); raw_hex(esr);
-    raw_puts(" ELR "); raw_hex(elr);
-    raw_puts(" FAR "); raw_hex(far); raw_puts("\n");
-    for (;;) {
-        blink(3, 150, 250);
-        blink(1, 800, 1500);
-    }
-}

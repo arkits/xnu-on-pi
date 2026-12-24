@@ -91,22 +91,19 @@ private func writeByte(_ byte: UInt8) {
     // The PL011 data register is 32 bits wide, although only the low byte
     // contains the character being transmitted.
     uartData.store(UInt32(byte))
-    loaderConsolePutc(byte)
+    if failing { loaderConsolePutc(byte) }
 }
 
-// Framebuffer.c: the loader's text on the framebuffer, and the Pi 4 ACT LED.
+// Set once the loader has failed: what it writes then goes to the screen too.
+nonisolated(unsafe) private var failing = false
+
+// Framebuffer.c: text on the screen, and the Pi 4's ACT LED.
 @_silgen_name("loader_console_putc")
 private func loaderConsolePutc(_ byte: UInt8)
-@_silgen_name("loader_console_attach")
-private func loaderConsoleAttach(_ physical: UInt64, _ width: UInt32, _ height: UInt32, _ pitch: UInt32)
-@_silgen_name("loader_led_hello")
-private func loaderLEDHello()
-@_silgen_name("loader_led")
-private func loaderLED(_ on: Int32)
-@_silgen_name("loader_led_error_forever")
-private func loaderLEDErrorForever() -> Never
+#if !BCM2712
 @_silgen_name("loader_led_blink_forever")
-private func loaderLEDBlinkForever(_ periodMS: UInt32) -> Never
+private func loaderLEDBlinkForever() -> Never
+#endif
 
 // Write a string to UART0.
 private func write(_ string: StaticString) {
@@ -126,15 +123,33 @@ private func write(_ string: StaticString) {
     }
 }
 
+// Nowhere to return to: blink the ACT LED (Pi 4) or spin.
+private func halt() -> Never {
+#if !BCM2712
+    loaderLEDBlinkForever()
+#else
+    while true {
+    }
+#endif
+}
+
 func firmwareFail(_ message: StaticString) -> Never {
+    failing = true
     write("loader: ")
     write(message)
     write("\n")
+    halt()
+}
 
-    // Nowhere to return to: blink the ACT LED slowly (Pi 4) or spin.
-    if !pi5 { loaderLEDErrorForever() }
-    while true {
-    }
+// start.S's vectors: any exception in the loader ends here.
+@_cdecl("loader_exception")
+public func loaderException(_ esr: UInt64, _ elr: UInt64, _ far: UInt64, _ vector: UInt64) {
+    failing = true
+    write("\nloader: exception, vector "); writeHex(vector)
+    write(" ESR "); writeHex(esr)
+    write(" ELR "); writeHex(elr)
+    write(" FAR "); writeHex(far); write("\n")
+    halt()
 }
 
 @inline(__always)
@@ -957,10 +972,11 @@ private func buildBootArgs(
 
     // Boot_Video at offset 40: v_baseAddr, v_display, v_rowBytes, v_width,
     // v_height, v_depth. Bit 0 of v_baseAddr marks a physical address that
-    // initialize_screen() maps itself; v_display = 0 selects the text console.
+    // initialize_screen() maps itself. v_display = 1 (graphics) keeps XNU's video
+    // console off: its serial driver draws the log on the screen (pe_serial.c).
     if video.0 != 0 {
         args.storeBytes(of: video.0 | 1, toByteOffset: 40, as: UInt64.self)
-        args.storeBytes(of: UInt64(0), toByteOffset: 48, as: UInt64.self)
+        args.storeBytes(of: UInt64(1), toByteOffset: 48, as: UInt64.self)
         args.storeBytes(of: video.4, toByteOffset: 56, as: UInt64.self)
         args.storeBytes(of: video.2, toByteOffset: 64, as: UInt64.self)
         args.storeBytes(of: video.3, toByteOffset: 72, as: UInt64.self)
@@ -1083,7 +1099,8 @@ private func psciVersion() -> UInt64
 
 private func writeHex(_ value: UInt64) {
     write("0x")
-    for shift in stride(from: 60, through: 0, by: -4) {
+    let first = value == 0 ? 0 : (63 - value.leadingZeroBitCount) & ~3
+    for shift in stride(from: first, through: 0, by: -4) {
         let digit = UInt8((value >> shift) & 15)
         writeByte(digit < 10 ? digit + 48 : digit + 87)
     }
@@ -1133,25 +1150,19 @@ public func loaderMain(
         control.store(control.load() | 0x301)
     }
     var video: LoaderFramebuffer = (0, 0, 0, 0, 0, 0)
+    write(pi5 ? "BCM2712 Pi 5 loader\n" : "BCM2711 Pi 4 loader\n")
     if !pi5 {
-        // Before anything that can fail: the ACT LED says the loader runs, and the
-        // framebuffer shows what it writes from here on (a real Pi has no other output
-        // without a serial cable).
-        loaderLEDHello()
-        let ok = withUnsafeMutableBytes(of: &video) {
+        // First, so that an error can be shown on the screen.
+        let pages = withUnsafeMutableBytes(of: &video) {
             loaderFramebufferInit(UInt32(displayWidth), UInt32(displayHeight), displayPages, $0.baseAddress!)
         }
-        if ok >= 1 {
-            framebufferPages = UInt32(ok)
-            loaderConsoleAttach(video.0, UInt32(video.2), UInt32(video.3), UInt32(video.4))
-            loaderLED(1)
+        if pages >= 1 {
+            framebufferPages = UInt32(pages)
         } else {
             video = (0, 0, 0, 0, 0, 0)
-            write("Framebuffer: firmware refused\n")
-            loaderLEDBlinkForever(200)
+            write("Framebuffer: firmware refused, no screen\n")
         }
     }
-    write(pi5 ? "BCM2712 Pi 5 loader\n" : "BCM2711 Pi 4 loader\n")
 #if LOADER_DIAGNOSTIC
     write("Firmware entry EL: "); writeHex(firmwareEL)
     write("; loader running at EL1 with identity MMU\n")
@@ -1166,7 +1177,6 @@ public func loaderMain(
     write("FDT address: "); writeHex(fdtAddress); write("\n")
 #endif
     let tree = FirmwareTree(firmwareFDT, available: Int(min(0x200000, mappedRAMEnd - fdtAddress)))
-    write("FDT at "); writeHex(fdtAddress); write(": reading\n")
     var firmware = tree.read(kernelBase: kernelPhysicalBase, pi5: pi5)
     write("FDT: RAM "); writeHex(firmware.totalRAM); write(", boot bank usable to ")
     writeHex(firmware.usableEnd); write(", next bank "); writeHex(firmware.upperStart)
@@ -1319,7 +1329,6 @@ public func loaderMain(
     )
 
     write("Entering XNU at EL1.\n")
-    if !pi5 { loaderLED(0) }
 
     enterXNU(
         UInt(kernel.entry),
