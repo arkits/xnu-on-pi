@@ -26,6 +26,8 @@
 #define MBOX_EMPTY       0x40000000U
 #define MBOX_CH_PROP     8
 
+extern uint64_t loader_counter_hz;      /* Timebase.c */
+
 #define TAG_ALLOCATE     0x00040001U
 #define TAG_GET_PITCH    0x00040008U
 #define TAG_SET_PHYS_WH  0x00048003U
@@ -83,9 +85,7 @@ static uint64_t ticks_now(void)
 
 static uint64_t ticks_per_ms(void)
 {
-    uint64_t freq;
-    __asm__ volatile("mrs %0, cntfrq_el0" : "=r"(freq));
-    return freq ? freq / 1000 : 54000;          /* Pi 4: 54 MHz */
+    return loader_counter_hz ? loader_counter_hz / 1000 : 54000;
 }
 
 /*

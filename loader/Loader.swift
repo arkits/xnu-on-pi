@@ -1,5 +1,8 @@
 import _Volatile
 
+@_silgen_name("loader_timebase")
+private func loaderTimebase(_ firmwareFrequency: UInt64) -> UInt64
+
 @_silgen_name("loader_random_seed")
 private func loaderRandomSeed(_ address: UInt64, _ destination: UnsafeMutableRawPointer) -> Int32
 
@@ -1135,12 +1138,14 @@ public func loaderMain(
     _ firmwareFDT: UnsafeRawPointer?,
     _ kernelImage: UnsafeRawPointer,
     _ kernelImageSize: UInt,
-    _ counterFrequency: UInt64,
+    _ firmwareCounterFrequency: UInt64,
     _ rootImage: UnsafeRawPointer,
     _ rootImageSize: UInt,
     _ firmwareEL: UInt64,
     _ readyMask: UInt64
 ) {
+    // First: everything below that waits, waits by this counter.
+    let counterFrequency = loaderTimebase(firmwareCounterFrequency)
     if pi5 {
         // Keep the firmware's 115200 8N1 divisor/line setup, enable receive as
         // well as transmit, and use polling until XNU owns the interrupts.
@@ -1150,6 +1155,9 @@ public func loaderMain(
         control.store(control.load() | 0x301)
     }
     var video: LoaderFramebuffer = (0, 0, 0, 0, 0, 0)
+    if !pi5 && counterFrequency != 24_000_000 {
+        write("The counter stays at "); writeHex(counterFrequency); write(" Hz: no sound\n")
+    }
     write(pi5 ? "BCM2712 Pi 5 loader\n" : "BCM2711 Pi 4 loader\n")
     if !pi5 {
         // First, so that an error can be shown on the screen.

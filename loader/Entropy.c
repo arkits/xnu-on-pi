@@ -22,6 +22,7 @@ static void rng_write(void *cookie, unsigned offset, uint32_t value)
     *(volatile uint32_t *)((uintptr_t)cookie + offset) = value;
     __asm__ volatile("dsb sy" ::: "memory");
 }
+extern uint64_t loader_counter_hz;      /* Timebase.c */
 static uint64_t counter(void)
 {
     uint64_t value;
@@ -40,7 +41,7 @@ int loader_random_seed(uint64_t address, uint8_t *seed)
 #ifdef ENTROPY_HOST_TEST
     frequency = 1000;
 #else
-    __asm__ volatile("mrs %0, cntfrq_el0" : "=r"(frequency));
+    frequency = loader_counter_hz;
 #endif
     unsigned used = 0;
     bool discard = true;
